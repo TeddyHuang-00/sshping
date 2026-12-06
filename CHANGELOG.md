@@ -18,31 +18,7 @@ All notable changes to this project will be documented in this file.
 
 ### 🐛 Bug Fixes
 
-- *(deps)* Update rust crate russh to 0.62.0 (#239)
-- *(deps)* Update rust crate russh to 0.63.0 (#263)
-- *(deps)* Update rust crate tabled to 0.22.0 (#267)
-- *(deps)* Update rust crate russh-sftp to v3 (#268)
-- *(deps)* Update rust crate russh to 0.64.0 (#276)
 - *(client)* Skip parsing `Match` keywords in ssh config
-- *(deps)* Update rust crate bytesize to 2.7.0 (#281)
-- *(deps)* Update rust crate clap to 4.6.7 (#282)
-- *(deps)* Update rust crate clap_complete to 4.6.11 (#283)
-- *(deps)* Update rust crate humantime to 2.4.0 (#284)
-- *(deps)* Update rust crate indicatif to 0.18.6 (#285)
-- *(deps)* Update rust crate log to 0.4.34 (#286)
-- *(deps)* Update rust crate rand to 0.10.3 (#287)
-- *(deps)* Update rust crate rpassword to 7.5.4 (#289)
-- *(deps)* Update rust crate whoami to 2.1.3 (#297)
-- *(deps)* Update rust crate regex to 1.13.1 (#288)
-- *(deps)* Update rust crate russh to 0.64.1 (#290)
-- *(deps)* Update rust crate russh-sftp to 3.0.1 (#291)
-- *(deps)* Update rust crate serde to 1.0.229 (#292)
-- *(deps)* Update rust crate shellexpand to 3.1.2 (#294)
-- *(deps)* Update rust crate tokio to 1.53.3 (#296)
-- *(deps)* Update rust crate serde_json to 1.0.154 (#293)
-- *(deps)* Update rust crate simple_logger to 5.2.0 (#295)
-- *(deps)* Update rust crate size to 0.6.0 (#298)
-- *(deps)* Update lockfile
 
 ### 📚 Documentation
 
@@ -52,7 +28,6 @@ All notable changes to this project will be documented in this file.
 
 - Fix code format
 - Set renovate range strategy to bump for it to update Cargo.toml as well
-- *(release)* Allow releasing from any branch to make it compatible with jujutsu
 
 ## [0.4.1] - 2026-06-15
 
@@ -91,8 +66,6 @@ All notable changes to this project will be documented in this file.
 ### 🐛 Bug Fixes
 
 - Use checked_div instead of manual checking
-- *(deps)* Update rust crate russh to 0.61.0 (#219)
-- *(deps)* Update rust crate tabled to 0.21.0 (#225)
 
 ### ⚙️ Miscellaneous Tasks
 
@@ -132,7 +105,6 @@ All notable changes to this project will be documented in this file.
 ### 🐛 Bug Fixes
 
 - [**breaking**] Migrate SSH config resolution from `ssh2-config` to `russh-config` (#193)
-- *(deps)* Update rust crate whoami to 2.1.1
 - Fix code format and linting errors
 - Harden summary parsing and test flow edge cases
 - Exclude data generation time from speed transfer timing
@@ -154,17 +126,6 @@ All notable changes to this project will be documented in this file.
 
 ## [0.2.4] - 2026-04-04
 
-### 🐛 Bug Fixes
-
-- *(deps)* Update rust crate russh to 0.56.0 (#155)
-- *(deps)* Update rust crate russh to 0.57.0 (#168)
-- *(deps)* Update rust crate whoami to v2 (#162)
-- *(deps)* Update rust crate ssh2-config to 0.7.0 (#172)
-- *(deps)* Update rust crate russh to 0.58.0 (#188)
-- *(deps)* Update rust crate russh to 0.59.0 (#190)
-- *(deps)* Update rust crate russh to 0.60.0 (#192)
-- *(deps)* Update rust crate rand to 0.10.0 (#175)
-
 ### ⚙️ Miscellaneous Tasks
 
 - Bump version to 0.2.4
@@ -177,18 +138,6 @@ All notable changes to this project will be documented in this file.
 
 ### 🐛 Bug Fixes
 
-- *(deps)* Update rust crate clap to v4.5.47 (#111)
-- *(deps)* Update rust crate log to v0.4.28 (#112)
-- *(deps)* Update rust crate humantime to v2.3.0 (#114)
-- *(deps)* Update rust crate serde to v1.0.221 (#115)
-- *(deps)* Update rust crate serde_json to v1.0.144 (#116)
-- *(deps)* Update rust crate serde_json to v1.0.145 (#117)
-- *(deps)* Update rust crate serde to v1.0.223 (#118)
-- *(deps)* Update rust crate bytesize to v2.1.0 (#119)
-- *(deps)* Update rust crate serde to v1.0.225 (#121)
-- *(deps)* Update rust crate clap to v4.5.48 (#122)
-- *(deps)* Update rust crate serde to v1.0.226 (#123)
-- *(deps)* Update rust crate russh to 0.55.0 (#150)
 - Fixes #152 Gracefully handle cases where ssh config doesn't exist
 
 ### ⚙️ Miscellaneous Tasks
@@ -202,19 +151,6 @@ All notable changes to this project will be documented in this file.
 
 ### 🐛 Bug Fixes
 
-- *(deps)* Update rust crate clap to v4.5.41 (#90)
-- *(deps)* Update rust crate serde_json to v1.0.141 (#91)
-- *(deps)* Update rust crate rand to v0.9.2 (#92)
-- *(deps)* Update rust crate clap to v4.5.42 (#93)
-- *(deps)* Update rust crate serde_json to v1.0.142 (#94)
-- *(deps)* Update rust crate clap to v4.5.43 (#95)
-- *(deps)* Update rust crate whoami to v1.6.1 (#97)
-- *(deps)* Update rust crate clap to v4.5.44 (#100)
-- *(deps)* Update rust crate clap to v4.5.45 (#101)
-- *(deps)* Update rust crate ssh2-config to 0.6.0 (#103)
-- *(deps)* Update rust crate serde_json to v1.0.143 (#104)
-- *(deps)* Update rust crate regex to v1.11.2 (#105)
-- *(deps)* Update rust crate clap to v4.5.46 (#106)
 - Reorder derive attributes for consistency and clarity; update Cargo.toml features section
 
 ### ⚙️ Miscellaneous Tasks
@@ -226,38 +162,8 @@ All notable changes to this project will be documented in this file.
 
 ### 🐛 Bug Fixes
 
-- *(deps)* Update rust crate bytesize to v1.3.1 (#47)
-- *(deps)* Update rust crate bytesize to v1.3.2 (#48)
-- *(deps)* Update rust crate clap to v4.5.29 (#49)
-- *(deps)* Update rust crate clap to v4.5.30 (#51)
-- *(deps)* Update rust crate serde to v1.0.218 (#52)
-- *(deps)* Update rust crate serde_json to v1.0.139 (#53)
-- *(deps)* Update rust crate log to v0.4.26 (#54)
-- *(deps)* Update rust crate clap to v4.5.31 (#57)
-- *(deps)* Update rust crate bytesize to v2 (#58)
-- *(deps)* Update rust crate bytesize to v2.0.1 (#59)
-- *(deps)* Update rust crate serde_json to v1.0.140 (#60)
-- *(deps)* Update rust crate serde to v1.0.219 (#61)
-- *(deps)* Update rust crate clap to v4.5.32 (#62)
-- *(deps)* Update rust crate humantime to v2.2.0 (#63)
-- *(deps)* Update rust crate ssh2-config to 0.4.0 (#64)
-- *(deps)* Update rust crate whoami to v1.6.0 (#66)
-- *(deps)* Update rust crate log to v0.4.27 (#67)
-- *(deps)* Update rust crate clap to v4.5.34 (#68)
-- *(deps)* Update rust crate clap to v4.5.35 (#70)
-- *(deps)* Update rust crate clap to v4.5.36 (#71)
 - :bug: Try to fix openssl issue by enforcing building openssl from source
-- *(deps)* Update rust crate shellexpand to v3.1.1 (#72)
 - :bug: Allow cross-compilation by setting PKG_CONFIG_ALLOW_CROSS environment variable
-- *(deps)* Update rust crate rand to v0.9.1 (#73)
-- *(deps)* Update rust crate clap to v4.5.37 (#74)
-- *(deps)* Update rust crate clap to v4.5.38 (#79)
-- *(deps)* Update rust crate clap to v4.5.39 (#81)
-- *(deps)* Update rust crate clap to v4.5.40 (#84)
-- *(deps)* Update rust crate indicatif to v0.17.12 (#87)
-- *(deps)* Update rust crate indicatif to 0.18.0 (#88)
-- *(deps)* Update rust crate tabled to 0.20.0 (#75)
-- *(deps)* Update rust crate ssh2-config to 0.5.0 (#69)
 
 ### ⚙️ Miscellaneous Tasks
 
@@ -265,7 +171,7 @@ All notable changes to this project will be documented in this file.
 - :construction_worker: Remove limitation on the branch name
 - :construction_worker: Ensure all branches trigger CI workflow
 - [**breaking**] Fix cross compilation
-- *(app)* Maintainence release v0.2.1
+- *(app)* Maintenance release v0.2.1
 - Fix wrong template prefix
 
 ### ◀️ Revert
@@ -282,29 +188,6 @@ All notable changes to this project will be documented in this file.
 
 ### 🐛 Bug Fixes
 
-- *(deps)* Update rust crate tabled to 0.17.0 (#24)
-- *(deps)* Update rust crate clap to v4.5.22 (#25)
-- *(deps)* Update rust crate clap to v4.5.23 (#26)
-- *(deps)* Update rust crate clap_complete to v4.5.39 (#27)
-- *(deps)* Update rust crate clap_complete to v4.5.40 (#28)
-- *(deps)* Update rust crate ssh2-config to 0.3.0 (#29)
-- *(deps)* Update rust crate clap to v4.5.24 (#30)
-- *(deps)* Update rust crate clap_complete to v4.5.41 (#31)
-- *(deps)* Update rust crate clap to v4.5.26 (#32)
-- *(deps)* Update rust crate clap_complete to v4.5.42 (#33)
-- *(deps)* Update rust crate log to v0.4.24 (#34)
-- *(deps)* Update rust crate log to v0.4.25 (#36)
-- *(deps)* Update rust crate clap to v4.5.27 (#37)
-- *(deps)* Update rust crate clap_complete to v4.5.43 (#38)
-- *(deps)* Update rust crate indicatif to v0.17.10 (#40)
-- *(deps)* Update rust crate indicatif to v0.17.11 (#41)
-- *(deps)* Update rust crate clap_complete to v4.5.44 (#42)
-- *(deps)* Update rust crate ssh2 to v0.9.5 (#43)
-- *(deps)* Update rust crate size to 0.5.0 (#44)
-- *(deps)* Update rust crate clap to v4.5.28 (#45)
-- *(deps)* Update tabled
-- *(deps)* Update rand
-- *(deps)* Add serde and serde_json as dependency
 - Update rustfmt configuration to use style_edition
 - [**breaking**] Generate shell completions at compilation
 
@@ -324,35 +207,11 @@ All notable changes to this project will be documented in this file.
 
 ## [0.1.5] - 2024-11-20
 
-### 🐛 Bug Fixes
-
-- *(deps)* Update rust crate clap to v4.5.17
-- *(deps)* Update rust crate whoami to v1.5.2
-- *(deps)* Update rust crate clap to v4.5.18
-- *(deps)* Update rust crate clap to v4.5.19
-- *(deps)* Update rust crate clap to v4.5.20
-- *(deps)* Update rust crate indicatif to v0.17.9 (#20)
-- *(deps)* Update rust crate clap to v4.5.21 (#21)
-
 ### ⚙️ Miscellaneous Tasks
 
-- Maintainence release v0.1.5
+- Maintenance release v0.1.5
 
 ## [0.1.4] - 2024-09-02
-
-### 🐛 Bug Fixes
-
-- *(deps)* Update rust crate log to v0.4.22 (#3)
-- *(deps)* Update rust crate clap to v4.5.8
-- *(deps)* Update rust crate clap to v4.5.9
-- *(deps)* Update rust crate clap to v4.5.10
-- *(deps)* Update rust crate clap to v4.5.11
-- *(deps)* Update rust crate clap to v4.5.12
-- *(deps)* Update rust crate clap to v4.5.13
-- *(deps)* Update rust crate tabled to 0.16.0
-- *(deps)* Update rust crate clap to v4.5.14
-- *(deps)* Update rust crate clap to v4.5.15
-- *(deps)* Update rust crate clap to v4.5.16
 
 ### 📚 Documentation
 
