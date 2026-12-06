@@ -195,7 +195,7 @@ Currently, there are a few things that can be added but haven't been yet. If you
 - [x] Unit tests
 - [x] Man page generation
 - [x] Shell autocompletion script generation
-- [ ] Packaging for various platforms
+- [x] Packaging for various platforms
 - [ ] More SSH tests
 - [ ] Better error handling
 - [ ] Code optimization
@@ -307,6 +307,6 @@ If more than one identity file is given in the configuration file, only the firs
         xontrib load fish_completer
         ```
 
-2. **Static completion scripts** generated at build time by `build.rs` (written under `target/<profile>/completions`).
+2. **Static completion scripts** generated at build time by `build.rs` (written under `target/<profile>/completions`, next to the man page in `target/<profile>/man`).
 
-   You can download the static files from [releases page](https://github.com/TeddyHuang-00/sshping/releases) and source those manually if you prefer file-based setup.
+   The Homebrew and AUR packages install these for you. Otherwise, you can download the static files (`sshping.bash`, `_sshping`, `sshping.fish`, `sshping.elv`, `_sshping.ps1`) from the [releases page](https://github.com/TeddyHuang-00/sshping/releases) and source those manually if you prefer file-based setup.
