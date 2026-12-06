@@ -8,10 +8,6 @@ class Sshping < Formula
   head "https://github.com/TeddyHuang-00/sshping.git", branch: "main"
 
   depends_on "rust" => :build
-  depends_on "openssl@3"
-  on_linux do
-    depends_on "zlib"
-  end
 
   def install
     system "cargo", "install", *std_cargo_args
