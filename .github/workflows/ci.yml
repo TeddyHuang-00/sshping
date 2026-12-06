@@ -150,8 +150,13 @@ jobs:
       - name: enable windows longpaths
         run: git config --global core.longpaths true
       - uses: actions/checkout@v7
+      # The same steps as .github/build-setup.yml, which the Release workflow runs.
       - name: Use the latest stable Rust
         run: rustup update stable && rustup default stable
+      - name: Use aws-lc-sys's prebuilt NASM objects
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "AWS_LC_SYS_PREBUILT_NASM=1" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ join(matrix.targets, '-') }}

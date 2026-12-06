@@ -129,6 +129,10 @@ jobs:
           fi
       - name: "Use the latest stable Rust"
         run: "rustup update stable && rustup default stable"
+      - name: "Use aws-lc-sys's prebuilt NASM objects"
+        if: "runner.os == 'Windows'"
+        run: "echo \"AWS_LC_SYS_PREBUILT_NASM=1\" >> \"$GITHUB_ENV\""
+        shell: "bash"
       - uses: swatinem/rust-cache@v2
         with:
           key: ${{ join(matrix.targets, '-') }}

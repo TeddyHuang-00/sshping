@@ -1,2 +1,8 @@
 - name: Use the latest stable Rust
   run: rustup update stable && rustup default stable
+# aws-lc-sys (through russh) assembles with NASM in optimized x86_64 Windows
+# builds; the runners have none, so use the objects it ships prebuilt.
+- name: Use aws-lc-sys's prebuilt NASM objects
+  if: runner.os == 'Windows'
+  shell: bash
+  run: echo "AWS_LC_SYS_PREBUILT_NASM=1" >> "$GITHUB_ENV"
