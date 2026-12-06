@@ -105,7 +105,7 @@ pub struct Options {
 
     /// Use identity FILE, i.e., ssh private key file
     ///
-    /// Typically ~/.ssh/id_<algo> where <algo> is rsa, dsa, ecdsa, etc.
+    /// Typically ~/.ssh/id_<algo> where <algo> is ed25519, ecdsa, rsa, etc.
     ///
     /// This is used per endpoint only when no Host-specific IdentityFile
     /// exists.
