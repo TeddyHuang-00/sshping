@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.5.3] - 2026-12-06
+
+### 🐛 Bug Fixes
+
+- *(homebrew)* Drop the openssl@3 and zlib dependencies
+- *(homebrew)* Install the man page into man1
+
+### 🚜 Refactor
+
+- Format durations without humantime
+
+### 📚 Documentation
+
+- *(readme)* Give the AUR its own installation section
+- *(readme)* Correct the authentication order in the FAQ
+- *(readme)* Note the packaged completions and tick packaging off
+- *(cli)* Say the speed test runs over SFTP, not scp
+- *(cli)* Lead the identity key examples with ed25519
+- *(github)* Ask for CLI details in the bug report template
+
 ## [0.5.2] - 2026-12-06
 
 ### 🐛 Bug Fixes
