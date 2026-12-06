@@ -2,14 +2,30 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended",
+    ":semanticCommitTypeAll(chore)",
     ":automergeAll"
   ],
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["before 6am on monday"]
+  },
+  "ignorePaths": [".github/workflows/release.yml"],
   "packageRules": [
     {
-      "matchManagers": [
-        "cargo"
-      ],
+      "description": "One PR for Rust patch updates",
+      "matchManagers": ["cargo"],
+      "matchUpdateTypes": ["patch"],
+      "groupName": "Rust patches"
+    },
+    {
+      "description": "Bump the manifest range in Cargo.toml",
+      "matchManagers": ["cargo"],
       "rangeStrategy": "bump"
+    },
+    {
+      "description": "One PR for GitHub Actions",
+      "matchManagers": ["github-actions"],
+      "groupName": "GitHub actions"
     }
   ]
 }
