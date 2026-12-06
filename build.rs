@@ -1,4 +1,4 @@
-use std::{env, io::Error};
+use std::{env, io::Error, path::Path};
 
 use clap::CommandFactory;
 use clap_complete::{generate_to, Shell};
@@ -13,9 +13,13 @@ fn main() -> Result<(), Error> {
     println!("cargo::rerun-if-changed=src/cli.rs");
     println!("cargo::rerun-if-changed=src/completer.rs");
     let outdir = PathBuf::from(std::env::var_os("OUT_DIR").ok_or(std::io::ErrorKind::NotFound)?);
+    // OUT_DIR is target/<profile>/build/sshping-<hash>/out, or since cargo
+    // 1.100 target/<profile>/build/sshping/<hash>/out: the profile directory is
+    // the parent of `build`, however deep OUT_DIR sits below it.
     let profile_root = outdir
         .ancestors()
-        .nth(3)
+        .find(|dir| dir.file_name().is_some_and(|name| name == "build"))
+        .and_then(Path::parent)
         .ok_or(std::io::ErrorKind::NotFound)?;
 
     let mut cmd = Options::command();
