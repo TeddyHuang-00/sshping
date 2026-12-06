@@ -1,0 +1,197 @@
+# Publishes a release beyond GitHub: crates.io, the AUR, and the Homebrew tap.
+# Runs when the dist Release workflow finishes a tag build (its own release,
+# made with GITHUB_TOKEN, cannot trigger workflows), or by hand for an existing
+# tag: gh workflow run publish-packages.yml -f tag=vX.Y.Z
+name: Publish packages
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish (e.g. v0.6.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  setup:
+    # Only after a successful release from a tag (the Release workflow also
+    # runs on pull requests, as a plan).
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+      prerelease: ${{ steps.tag.outputs.prerelease }}
+    steps:
+      - id: tag
+        env:
+          TAG_INPUT: ${{ inputs.tag }}
+          RUN_TAG: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          tag="${TAG_INPUT:-$RUN_TAG}"
+          case "$tag" in v[0-9]*) ;; *) echo "::error::not a release tag: '$tag'"; exit 1 ;; esac
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          # AUR and Homebrew get stable versions only; crates.io takes both.
+          case "$tag" in *-*) pre=true ;; *) pre=false ;; esac
+          echo "prerelease=$pre" >> "$GITHUB_OUTPUT"
+
+  crates-io:
+    needs: setup
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.setup.outputs.tag }}
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Publish to crates.io
+        env:
+          VERSION: ${{ needs.setup.outputs.version }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
+        run: |
+          # Already there (e.g. a re-run): nothing to do.
+          status=$(curl -s -o /dev/null -w '%{http_code}' -A 'sshping-release-ci' \
+            "https://crates.io/api/v1/crates/sshping/$VERSION")
+          if [ "$status" = 200 ]; then echo "sshping $VERSION is already on crates.io"; exit 0; fi
+          cargo publish --locked
+
+  aur:
+    needs: setup
+    if: needs.setup.outputs.prerelease == 'false'
+    runs-on: ubuntu-latest
+    env:
+      AUR_KEY: ${{ secrets.AUR_PRIVATE_KEY }}
+    steps:
+      - name: Check for the AUR key
+        id: key
+        run: |
+          if [ -z "$AUR_KEY" ]; then
+            echo "::notice::No AUR_PRIVATE_KEY secret; skipping the AUR."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v7
+        if: steps.key.outputs.ok == 'true'
+        with:
+          ref: ${{ needs.setup.outputs.tag }}
+      - name: Fill in the PKGBUILD
+        if: steps.key.outputs.ok == 'true'
+        env:
+          TAG: ${{ needs.setup.outputs.tag }}
+          VERSION: ${{ needs.setup.outputs.version }}
+        run: |
+          mkdir -p dl aur
+          # dist writes no checksums for the manpage and completions, so hash
+          # every source here rather than trusting the .sha256 files.
+          gh release download "$TAG" -D dl \
+            -p 'sshping-*-unknown-linux-musl.tar.xz' -p sshping.1 -p sshping.bash -p sshping.fish -p _sshping
+          sha() { sha256sum "dl/$1" | cut -d' ' -f1; }
+          sed -e "s/@VERSION@/$VERSION/" \
+              -e "s/@SHA_MAN@/$(sha sshping.1)/" \
+              -e "s/@SHA_BASH@/$(sha sshping.bash)/" \
+              -e "s/@SHA_FISH@/$(sha sshping.fish)/" \
+              -e "s/@SHA_ZSH@/$(sha _sshping)/" \
+              -e "s/@SHA_X86_64@/$(sha sshping-x86_64-unknown-linux-musl.tar.xz)/" \
+              -e "s/@SHA_AARCH64@/$(sha sshping-aarch64-unknown-linux-musl.tar.xz)/" \
+              packaging/aur/PKGBUILD > aur/PKGBUILD
+          cat aur/PKGBUILD
+      - name: Publish to the AUR
+        if: steps.key.outputs.ok == 'true'
+        uses: KSXGitHub/github-actions-deploy-aur@v4.2.0
+        with:
+          pkgname: sshping-rs-bin
+          pkgbuild: aur/PKGBUILD
+          commit_username: TeddyHuang-00
+          commit_email: TeddyHuang-00@users.noreply.github.com
+          ssh_private_key: ${{ secrets.AUR_PRIVATE_KEY }}
+          commit_message: Update to ${{ needs.setup.outputs.version }}
+          ssh_keyscan_types: ed25519
+          test: true
+
+  homebrew:
+    needs: setup
+    if: needs.setup.outputs.prerelease == 'false'
+    runs-on: ubuntu-latest
+    env:
+      TAP: TeddyHuang-00/homebrew-app
+      TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+    steps:
+      - name: Check for the tap token
+        id: token
+        run: |
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "::notice::No HOMEBREW_TAP_TOKEN secret; skipping the Homebrew tap."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v7
+        if: steps.token.outputs.ok == 'true'
+        with:
+          ref: ${{ needs.setup.outputs.tag }}
+          path: sshping
+      - uses: actions/checkout@v7
+        if: steps.token.outputs.ok == 'true'
+        with:
+          repository: ${{ env.TAP }}
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: tap
+      - name: Open a pull request on the tap
+        if: steps.token.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAG: ${{ needs.setup.outputs.tag }}
+          VERSION: ${{ needs.setup.outputs.version }}
+        run: |
+          set -o pipefail
+          source_sha=$(curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/$TAG.tar.gz" | sha256sum | cut -d' ' -f1)
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          branch="sshping-$VERSION" title="sshping $VERSION"
+          git checkout -q -B "$branch"
+          sed -e "s/@VERSION@/$VERSION/" -e "s/@SHA_SOURCE@/$source_sha/" \
+            ../sshping/packaging/homebrew/sshping.rb > Formula/sshping.rb
+          git add Formula/sshping.rb
+          # Already on the tap (e.g. a re-run after the merge): nothing to do.
+          if git diff --cached --quiet main; then echo "Formula/sshping.rb is up to date"; exit 0; fi
+          # Already in an open pull request: leave it, so its bottles keep building.
+          if git fetch -q origin "$branch" 2>/dev/null && git diff --cached --quiet FETCH_HEAD -- Formula/sshping.rb; then
+            echo "$branch already proposes this formula"; exit 0
+          fi
+          git commit -q -m "$title"
+          git push -q --force origin "$branch"
+          gh pr create --repo "$TAP" --head "$branch" --base main --title "$title" \
+            --body "Automated update from ${GITHUB_REPOSITORY}@$TAG." --label automerge \
+            || gh pr edit "$branch" --repo "$TAP" --add-label automerge
+
+  # A tag's caches can be read only by that tag, so once its release is out
+  # they are dead weight in the 10 GB budget. CI on main keeps the warm ones.
+  prune-tag-caches:
+    needs: setup
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.setup.outputs.tag }}
+    steps:
+      - name: Delete the tag's caches
+        run: |
+          gh cache list --ref "refs/tags/$TAG" --limit 100 --json id --jq '.[].id' |
+          while read -r id; do
+            gh cache delete "$id"
+          done

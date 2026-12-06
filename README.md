@@ -44,6 +44,8 @@ powershell -ExecutionPolicy Bypass -c "irm https://github.com/TeddyHuang-00/sshp
 
 Or download the archive for your platform and put the binary in your `$PATH`.
 
+On Arch Linux, `sshping` is available from the AUR as [`sshping-rs-bin`](https://aur.archlinux.org/packages/sshping-rs-bin).
+
 ### From source
 
 To install from source, you can clone the repository first:
