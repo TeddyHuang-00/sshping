@@ -218,11 +218,12 @@ If your private key is encrypted with a passphrase, you can either:
 SSH agent authentication is always attempted first (when `--agent` is enabled, which is the default).
 If agent authentication is not available (no agent running) or fails, authentication proceeds in this order:
 
-1. SSH config `IdentityFile` from the matching `Host` block for that endpoint
-2. CLI `--identity` file
-3. Fallback key discovery/default auth attempts (for example default keys under `~/.ssh`)
-4. Password provided via `-p` flag
-5. Interactive password prompt (when running in an interactive terminal)
+1. Public key authentication with one identity file, picked per endpoint (the target and each `ProxyJump` hop):
+   - the first `IdentityFile` from the matching `Host` block in the SSH config, if there is one;
+   - otherwise the `--identity` file, if given;
+   - otherwise each default key found under `~/.ssh` (`id_ed25519`, `id_ecdsa`, `id_ecdsa_sk`, `id_rsa`, `id_dsa`, `id_xmss`, `identity`), in that order
+2. Password provided via `-p` flag
+3. Interactive password prompt (when running in an interactive terminal)
 
 This means proxy hops can use their own configured keys while the target can use a different key or fall back.
 
