@@ -11,28 +11,19 @@ assignees: ''
 A clear and concise description of what the bug is.
 
 **To Reproduce**
-Steps to reproduce the behavior:
-1. Go to '...'
-2. Click on '....'
-3. Scroll down to '....'
-4. See error
+The command you ran, e.g. `sshping user@host -H`, and the relevant part of your `~/.ssh/config` if it is involved (remove anything private).
 
 **Expected behavior**
 A clear and concise description of what you expected to happen.
 
-**Screenshots**
-If applicable, add screenshots to help explain your problem.
+**Output**
+The output of the command, ideally with `-vvv` for debug messages (remove anything private).
 
-**Desktop (please complete the following information):**
- - OS: [e.g. iOS]
- - Browser [e.g. chrome, safari]
- - Version [e.g. 22]
-
-**Smartphone (please complete the following information):**
- - Device: [e.g. iPhone6]
- - OS: [e.g. iOS8.1]
- - Browser [e.g. stock browser, safari]
- - Version [e.g. 22]
+**Environment (please complete the following information):**
+ - sshping version: [output of `sshping -V`]
+ - Installed with: [e.g. cargo, Homebrew, AUR, installer script, release archive]
+ - OS: [e.g. Arch Linux, macOS 15, Windows 11]
+ - SSH server: [e.g. OpenSSH 9.9 on Ubuntu 24.04]
 
 **Additional context**
 Add any other context about the problem here.
