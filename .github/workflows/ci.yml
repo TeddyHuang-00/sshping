@@ -12,8 +12,8 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-# Dependency debug info made each runner's cache about 300 MB; caches are saved
-# on main only, and superseded ones pruned, to stay in GitHub's 10 GB budget.
+# No workflow-level CARGO_* variables: rust-cache hashes them into its key, and
+# build-local-artifacts must match the Release workflow's key (see below).
 jobs:
   format:
     name: code format
@@ -115,50 +115,77 @@ jobs:
       - name: Run test
         run: bash .github/scripts/tests/${{ matrix.test.script }}
 
-  build-test:
-    name: build on ${{ matrix.target }}
-    runs-on: ${{ matrix.os }}
-    needs: [check, unit-test]
-    env:
-      CARGO_PROFILE_DEV_DEBUG: 0
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: x86_64-unknown-linux-musl
-            os: ubuntu-24.04
-          - target: aarch64-unknown-linux-musl
-            os: ubuntu-24.04-arm
-          - target: x86_64-apple-darwin
-            os: macos-26-intel
-          - target: aarch64-apple-darwin
-            os: macos-latest
-          - target: x86_64-pc-windows-msvc
-            os: windows-latest
-          - target: aarch64-pc-windows-msvc
-            os: windows-11-arm
+  # The release's own plan: fails if dist-workspace.toml is invalid or
+  # release.yml is out of date, and gives the build matrix below.
+  dist-plan:
+    name: release plan
+    runs-on: ubuntu-latest
+    outputs:
+      val: ${{ steps.plan.outputs.manifest }}
     steps:
       - uses: actions/checkout@v7
-      - name: Install Cross-Compilation Tools
-        if: contains(matrix.target, 'linux-musl')
+      - name: Install dist
+        shell: bash
+        run: curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.34.0/cargo-dist-installer.sh | sh
+      - id: plan
         run: |
-          sudo apt-get update
-          sudo apt-get install -y musl-tools pkg-config libssl-dev
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          target: ${{ matrix.target }}
+          dist plan --output-format=json > plan-dist-manifest.json
+          echo "manifest=$(jq -c . plan-dist-manifest.json)" >> "$GITHUB_OUTPUT"
+
+  # Builds exactly what a release builds, on the same runners, so a broken
+  # target or archive shows up before a tag. The job id, the cache key, and the
+  # (absent) CARGO_* variables match the Release workflow's build-local-artifacts
+  # job: tag builds can restore caches saved on main, never one another's, so
+  # this job is what keeps release builds warm.
+  build-local-artifacts:
+    name: build ${{ join(matrix.targets, ', ') }}
+    needs: [dist-plan, check, unit-test]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.dist-plan.outputs.val).ci.github.artifacts_matrix }}
+    runs-on: ${{ matrix.runner }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: enable windows longpaths
+        run: git config --global core.longpaths true
+      - uses: actions/checkout@v7
+      - name: Use the latest stable Rust
+        run: rustup update stable && rustup default stable
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
+          key: ${{ join(matrix.targets, '-') }}
+          cache-provider: ${{ matrix.cache_provider }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Run Cargo
-        run: cargo build --locked --target ${{ matrix.target }}
+      - name: Install dist
+        run: ${{ matrix.install_dist.run }}
+      - name: Install dependencies
+        run: ${{ matrix.packages_install }}
+      - name: Build artifacts
+        run: dist build --print=linkage ${{ matrix.dist_args }}
+
+  # Global artifacts include the manpage and shell completions
+  # (dist-workspace.toml), so a missing one fails here rather than in a release.
+  build-global-artifacts:
+    name: build manpage, completions, installers
+    needs: dist-plan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install dist
+        shell: bash
+        run: curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.34.0/cargo-dist-installer.sh | sh
+      - name: Build artifacts
+        run: |
+          dist build --artifacts=global
+          ls -l target/distrib
 
   # rust-cache saves a new cache whenever Cargo.lock or the toolchain changes
   # and leaves the old one behind. Keep only the newest cache for each key.
   prune-caches:
     name: prune superseded caches
-    needs: [unit-test, build-test]
+    needs: [unit-test, build-local-artifacts]
     if: always() && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:

@@ -1,0 +1,44 @@
+[workspace]
+members = ["cargo:."]
+
+[dist]
+cargo-dist-version = "0.34.0"
+ci = "github"
+installers = ["shell", "powershell"]
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "aarch64-unknown-linux-musl",
+    "x86_64-unknown-linux-musl",
+    "aarch64-pc-windows-msvc",
+    "x86_64-pc-windows-msvc",
+]
+install-path = "CARGO_HOME"
+# Release builds use the latest stable Rust, like CI.
+github-build-setup = "../build-setup.yml"
+# The generated Release workflow runs `dist plan` on PRs; only tags publish.
+# CI builds the full artifact matrix itself (ci.yml), on PRs and on main.
+pr-run-mode = "plan"
+
+# Leave the cache on: sshping's builds are small (about 300 MB a runner with
+# debug info), so release caches fit GitHub's 10 GB budget beside CI's.
+cache-builds = true
+
+# The manpage and shell completions come from build.rs, which `cargo check`
+# runs without compiling the binary. They are uploaded as release assets by
+# their bare names, which the AUR package and earlier releases rely on.
+[[dist.extra-artifacts]]
+artifacts = [
+    "target/release/man/sshping.1",
+    "target/release/completions/sshping.bash",
+    "target/release/completions/sshping.elv",
+    "target/release/completions/sshping.fish",
+    "target/release/completions/_sshping",
+    "target/release/completions/_sshping.ps1",
+]
+build = ["cargo", "check", "--release", "--locked"]
+
+# Build Windows ARM natively: dist would otherwise cross-compile it with
+# cargo-xwin in a container, where aws-lc-rs (through russh) needs extra tools.
+[dist.github-custom-runners]
+aarch64-pc-windows-msvc = "windows-11-arm"

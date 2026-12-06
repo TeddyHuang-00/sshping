@@ -1,0 +1,2 @@
+- name: Use the latest stable Rust
+  run: rustup update stable && rustup default stable

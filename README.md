@@ -30,7 +30,19 @@ brew install TeddyHuang-00/app/sshping
 
 ### Pre-built binaries
 
-Pre-built binaries are available on the [releases page](https://github.com/TeddyHuang-00/sshping/releases). You can download the binary for your platform and put it in your `$PATH`.
+Pre-built binaries are available on the [releases page](https://github.com/TeddyHuang-00/sshping/releases). The installer scripts download the right one for your platform:
+
+```sh
+# macOS/Linux
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/TeddyHuang-00/sshping/releases/latest/download/sshping-installer.sh | sh
+```
+
+```powershell
+# Windows
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/TeddyHuang-00/sshping/releases/latest/download/sshping-installer.ps1 | iex"
+```
+
+Or download the archive for your platform and put the binary in your `$PATH`.
 
 ### From source
 
