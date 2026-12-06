@@ -4,11 +4,7 @@ all-features = false
 [advisories]
 yanked = "deny"
 unmaintained = "workspace"
-ignore = [
-    # humantime has no maintained successor yet; sshping only parses and prints
-    # durations with it. Replace it when one appears.
-    { id = "RUSTSEC-2026-0542", reason = "unmaintained, no replacement yet; duration parsing only" },
-]
+ignore = []
 
 [licenses]
 confidence-threshold = 0.9
