@@ -1,23 +1,28 @@
 import "recipes/release.just"
 
-# Format code
+_default:
+    @just --list
+
+# Format code and tidy manifests
 format:
     cargo +nightly fmt --all
-    cargo sort --workspace
+    cargo sort
     cargo sort-derives
 
-# Check unused dependencies
-deps:
-    cargo +nightly udeps
-
-# Check for errors
+# Lint, and look for typos, unused dependencies, and advisories (as CI does)
 check: format
-    cargo clippy --fix --allow-staged
-    @just format
+    typos
+    cargo machete
+    cargo clippy --all-targets --locked -- -D warnings
+    cargo deny check
+
+# Fix lint warnings automatically
+fix: && format
+    cargo clippy --fix --allow-dirty --allow-staged --all-targets
 
 # Unit tests
 test: check
-    cargo test
+    cargo test --locked
 
 # Coverage report
 coverage: check

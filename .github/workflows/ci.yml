@@ -23,6 +23,22 @@ jobs:
       - name: Run Rustfmt
         run: cargo +nightly fmt --all -- --check
 
+  hygiene:
+    name: typos, manifests, dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: crate-ci/typos@v1.53.0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-machete,cargo-sort
+      - name: Unused dependencies
+        run: cargo machete
+      - name: Sorted manifests
+        run: cargo sort --check
+      - uses: EmbarkStudios/cargo-deny-action@v2
+
   check:
     name: clippy check
     runs-on: ubuntu-latest
