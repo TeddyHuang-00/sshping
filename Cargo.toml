@@ -25,7 +25,7 @@ num-format = "0.4.4"
 rand = "0.10.4"
 regex = "1.13.2"
 rpassword = "7.5.5"
-russh = "0.66.0"
+russh = "0.66.1"
 russh-config = "0.65.3"
 russh-sftp = "4.0.0"
 serde = { version = "1.0.229", features = ["derive"] }
