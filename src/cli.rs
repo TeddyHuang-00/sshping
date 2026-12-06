@@ -155,7 +155,7 @@ pub struct Options {
     /// Echo test: sends a large number of characters to the remote server
     /// and measures the latency
     ///
-    /// Speed test: sends/receives a large file through scp
+    /// Speed test: sends/receives a large file over SFTP
     /// and measures the throughput
     #[arg(
         short,
