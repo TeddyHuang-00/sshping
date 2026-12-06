@@ -56,6 +56,13 @@ whoami = "2.1.3"
 [lints.clippy]
 nursery = "warn"
 
+# A smaller binary for releases, cargo install, and Homebrew: 14 MB -> 9.3 MB
+# on x86_64 Linux. Fat LTO saved only 5% more for 60% more build time.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
 # The profile that dist builds release artifacts with
 [profile.dist]
 inherits = "release"
