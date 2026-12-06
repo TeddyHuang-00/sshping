@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.5.2] - 2026-12-06
+
+### 🐛 Bug Fixes
+
+- *(build)* Drop unused serde build dependencies
+- *(build)* Find the profile directory under cargo 1.100's build layout
+
+### 💼 Other
+
+- Optimize release builds with thin LTO and one codegen unit
+
+### ⚙️ Miscellaneous Tasks
+
+- *(changelog)* Leave dependency and release commits out of the notes
+- *(renovate)* Commit updates as chore, group them, maintain the lockfile
+- Check typos, unused dependencies, manifest order, and advisories
+- Run on main and pull requests, and keep caches within budget
+- *(release)* Build and publish releases with cargo-dist
+- *(release)* Publish to crates.io, the AUR, and Homebrew after a release
+- Use aws-lc-sys's prebuilt NASM objects on Windows
+
 ## [0.5.1] - 2026-10-17
 
 ### 🐛 Bug Fixes
