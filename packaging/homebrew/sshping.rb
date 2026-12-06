@@ -15,7 +15,7 @@ class Sshping < Formula
     zsh_completion.install "target/release/completions/_sshping"
     fish_completion.install "target/release/completions/sshping.fish"
     pwsh_completion.install "target/release/completions/_sshping.ps1"
-    man.install "target/release/man/sshping.1"
+    man1.install "target/release/man/sshping.1"
   end
 
   test do
