@@ -14,7 +14,7 @@ SSH-based ping that measures interactive character echo latency and file transfe
 
 ### Cargo
 
-`sshping` is published on [crates.io](https://crates.io/crates/sshping), you can install it with (first having rust toolchain installed):
+`sshping` is published on [crates.io](https://crates.io/crates/sshping). With a [Rust toolchain](https://rustup.rs) installed, run:
 
 ```sh
 cargo install sshping
@@ -22,10 +22,20 @@ cargo install sshping
 
 ### Homebrew (macOS/Linux)
 
-`sshping` is also available on Homebrew/Linuxbrew, you can install it with:
+`sshping` is available from the [`TeddyHuang-00/app`](https://github.com/TeddyHuang-00/homebrew-app) tap, which also installs the man page and shell completions:
 
 ```sh
 brew install TeddyHuang-00/app/sshping
+```
+
+### AUR (Arch Linux)
+
+`sshping` is available from the AUR as [`sshping-rs-bin`](https://aur.archlinux.org/packages/sshping-rs-bin), which packages the pre-built binary along with the man page and bash, zsh and fish completions. Install it with an AUR helper, for example:
+
+```sh
+paru -S sshping-rs-bin
+# Or
+yay -S sshping-rs-bin
 ```
 
 ### Pre-built binaries
@@ -42,9 +52,7 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/TeddyHuang-00/sshping/r
 powershell -ExecutionPolicy Bypass -c "irm https://github.com/TeddyHuang-00/sshping/releases/latest/download/sshping-installer.ps1 | iex"
 ```
 
-Or download the archive for your platform and put the binary in your `$PATH`.
-
-On Arch Linux, `sshping` is available from the AUR as [`sshping-rs-bin`](https://aur.archlinux.org/packages/sshping-rs-bin).
+The installers put `sshping` in `~/.cargo/bin`. Or download the archive for your platform and put the binary in your `$PATH`.
 
 ### From source
 
@@ -62,7 +70,7 @@ cd sshping
 Then build and install it with cargo:
 
 ```sh
-cargo install --path .
+cargo install --locked --path .
 ```
 
 ## Usage
