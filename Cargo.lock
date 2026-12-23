@@ -1802,9 +1802,9 @@ dependencies = [
 
 [[package]]
 name = "russh-config"
-version = "0.65.3"
+version = "0.67.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2482e18c04c939c36e1b550d469c3465164af0acad96b7b4d4735d0197d3a529"
+checksum = "3bd825c079233eb6dd99e5290f2381b747fb19a432e3ce8906907b4b8bd01f37"
 dependencies = [
  "futures",
  "globset",
