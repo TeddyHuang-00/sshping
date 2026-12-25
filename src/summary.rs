@@ -1,129 +1,66 @@
+//! What the tests measured, in numbers. How to show them is up to the output.
+
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
-use tabled::Tabled;
+use crate::transfer::Transfer;
 
-use crate::util::Formatter;
-
-#[derive(Deserialize, Serialize)]
-pub struct EchoTestSummary {
-    pub char_sent: usize,
-    pub avg_latency: String,
-    pub std_latency: String,
-    pub med_latency: String,
-    pub min_latency: String,
-    pub max_latency: String,
+pub struct Summary {
+    pub connect: Duration,
+    pub latencies: Option<Latencies>,
+    pub upload: Option<Transfer>,
+    pub download: Option<Transfer>,
 }
 
-impl EchoTestSummary {
-    /// Expects `latencies` in ascending order.
-    pub fn from_latencies(latencies: &[u128], formatter: &Formatter) -> Option<Self> {
-        let char_sent = latencies.len();
-        if char_sent == 0 {
-            return None;
-        }
-        let avg_latency = latencies.iter().sum::<u128>() / (char_sent as u128);
-        let std_latency = formatter.format_duration(Duration::from_nanos(
-            ((latencies
-                .iter()
-                .map(|&latency| ((latency as i128) - (avg_latency as i128)).pow(2))
-                .sum::<i128>() as f64)
-                / (char_sent as f64))
-                .sqrt() as u64,
-        ));
-        let avg_latency = formatter.format_duration(Duration::from_nanos(avg_latency as u64));
-        let med_latency = formatter.format_duration(Duration::from_nanos(
-            (match char_sent % 2 {
-                0 => (latencies[char_sent / 2 - 1] + latencies[char_sent / 2]) / 2,
-                _ => latencies[char_sent / 2],
-            }) as u64,
-        ));
-        let min = *latencies
-            .first()
-            .expect("latencies validated as non-empty above");
-        let max = *latencies
-            .last()
-            .expect("latencies validated as non-empty above");
-        let min_latency = formatter.format_duration(Duration::from_nanos(min as u64));
-        let max_latency = formatter.format_duration(Duration::from_nanos(max as u64));
-        Some(Self {
-            char_sent,
-            avg_latency,
-            std_latency,
-            med_latency,
-            min_latency,
-            max_latency,
-        })
+/// The time of each echo. There is at least one.
+pub struct Latencies {
+    sorted: Vec<Duration>,
+}
+
+impl Latencies {
+    pub fn new(mut samples: Vec<Duration>) -> Option<Self> {
+        samples.sort_unstable();
+        (!samples.is_empty()).then_some(Self { sorted: samples })
     }
-    pub fn to_formatted_frame(&self) -> Vec<Record> {
-        vec![
-            Record::new("Latency", "Average", self.avg_latency.clone()),
-            Record::new("Latency", "Std deviation", self.std_latency.clone()),
-            Record::new("Latency", "Median", self.med_latency.clone()),
-            Record::new("Latency", "Minimum", self.min_latency.clone()),
-            Record::new("Latency", "Maximum", self.max_latency.clone()),
-        ]
+
+    pub const fn count(&self) -> usize {
+        self.sorted.len()
     }
-}
 
-#[derive(Deserialize, Serialize)]
-pub struct SpeedTestResult {
-    pub size: String,
-    pub time: String,
-    pub speed: String,
-}
+    pub fn min(&self) -> Duration {
+        self.sorted[0]
+    }
 
-impl SpeedTestResult {
-    pub fn new(size: u64, time: Duration, formatter: &Formatter) -> Self {
-        let time_nanos = time.as_nanos();
-        let speed = (size as u128 * 1_000_000_000)
-            .checked_div(time_nanos)
-            .map(|v| v as u64)
-            .unwrap_or_default();
-        Self {
-            size: formatter.format_size(size),
-            time: formatter.format_duration(time),
-            speed: formatter.format_size(speed) + "/s",
+    pub fn max(&self) -> Duration {
+        self.sorted[self.count() - 1]
+    }
+
+    pub fn mean(&self) -> Duration {
+        let total: u128 = self.sorted.iter().map(Duration::as_nanos).sum();
+        Duration::from_nanos((total / self.count() as u128) as u64)
+    }
+
+    pub fn std_dev(&self) -> Duration {
+        let mean = self.mean().as_nanos() as f64;
+        let squares = self
+            .sorted
+            .iter()
+            .map(|latency| (latency.as_nanos() as f64 - mean).powi(2));
+        Duration::from_nanos((squares.sum::<f64>() / self.count() as f64).sqrt() as u64)
+    }
+
+    pub fn median(&self) -> Duration {
+        let middle = self.count() / 2;
+        if self.count().is_multiple_of(2) {
+            (self.sorted[middle - 1] + self.sorted[middle]) / 2
+        } else {
+            self.sorted[middle]
         }
     }
-}
 
-#[derive(Deserialize, Serialize)]
-pub struct SpeedTestSummary {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub upload: Option<SpeedTestResult>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub download: Option<SpeedTestResult>,
-}
-
-impl SpeedTestSummary {
-    pub fn to_formatted_frame(&self) -> Vec<Record> {
-        [("Upload", &self.upload), ("Download", &self.download)]
-            .into_iter()
-            .filter_map(|(metric, result)| {
-                Some(Record::new("Speed", metric, result.as_ref()?.speed.clone()))
-            })
-            .collect()
-    }
-}
-
-#[derive(Tabled)]
-pub struct Record {
-    #[tabled(rename = "Test")]
-    pub test: &'static str,
-    #[tabled(rename = "Metric")]
-    pub metric: &'static str,
-    #[tabled(rename = "Result")]
-    pub result: String,
-}
-
-impl Record {
-    pub const fn new(test: &'static str, metric: &'static str, result: String) -> Self {
-        Self {
-            test,
-            metric,
-            result,
-        }
+    /// The latency that `percent` of the echoes did not exceed.
+    pub fn percentile(&self, percent: usize) -> Duration {
+        let rank = (self.count() * percent).div_ceil(100);
+        self.sorted[rank.max(1) - 1]
     }
 }
 
@@ -131,27 +68,32 @@ impl Record {
 mod tests {
     use std::time::Duration;
 
-    use super::{EchoTestSummary, SpeedTestResult};
-    use crate::util::Formatter;
+    use super::Latencies;
 
-    #[test]
-    fn echo_summary_rejects_empty_latencies() {
-        let formatter = Formatter::new(false, Some(','));
-        let result = EchoTestSummary::from_latencies(&[], &formatter);
-        assert!(result.is_none());
+    fn latencies(millis: impl IntoIterator<Item = u64>) -> Latencies {
+        Latencies::new(millis.into_iter().map(Duration::from_millis).collect()).unwrap()
     }
 
     #[test]
-    fn speed_result_handles_zero_duration() {
-        let formatter = Formatter::new(false, Some(','));
-        let result = SpeedTestResult::new(1024, Duration::from_nanos(0), &formatter);
-        assert_eq!(result.speed, "0 B/s");
+    fn no_echoes_have_no_latency() {
+        assert!(Latencies::new(vec![]).is_none());
     }
 
     #[test]
-    fn speed_result_handles_small_non_zero_duration() {
-        let formatter = Formatter::new(false, Some(','));
-        let result = SpeedTestResult::new(1024, Duration::from_nanos(1), &formatter);
-        assert_eq!(result.speed, "1,024,000,000,000 B/s");
+    fn statistics_do_not_depend_on_the_order() {
+        let latencies = latencies([9, 2, 5, 4, 4, 4, 5, 7]);
+        assert_eq!(latencies.min(), Duration::from_millis(2));
+        assert_eq!(latencies.max(), Duration::from_millis(9));
+        assert_eq!(latencies.mean(), Duration::from_millis(5));
+        assert_eq!(latencies.std_dev(), Duration::from_millis(2));
+        assert_eq!(latencies.median(), Duration::from_micros(4500));
+    }
+
+    #[test]
+    fn percentiles_are_echoes_that_happened() {
+        let hundred = latencies(1..=100);
+        assert_eq!(hundred.percentile(95), Duration::from_millis(95));
+        assert_eq!(hundred.percentile(99), Duration::from_millis(99));
+        assert_eq!(latencies([3]).percentile(99), Duration::from_millis(3));
     }
 }

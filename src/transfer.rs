@@ -29,6 +29,14 @@ pub struct Transfer {
     pub elapsed: Duration,
 }
 
+impl Transfer {
+    pub fn bytes_per_second(&self) -> u64 {
+        (u128::from(self.bytes) * 1_000_000_000)
+            .checked_div(self.elapsed.as_nanos())
+            .unwrap_or_default() as u64
+    }
+}
+
 /// Writes `size` bytes to `path`, reporting after each block the server has
 /// confirmed.
 pub async fn upload(
@@ -162,7 +170,7 @@ mod tests {
 
     use russh_sftp::client::error::Error;
 
-    use super::{run, Window};
+    use super::{run, Transfer, Window};
 
     /// The window after `answers` on a link that takes `round_trip` plus
     /// `per_block` for every block in flight.
@@ -172,6 +180,17 @@ mod tests {
             window.answered_after(round_trip + per_block * window.size as u32);
         }
         window.size
+    }
+
+    #[test]
+    fn speed_handles_any_duration() {
+        let speed = |nanos| {
+            let elapsed = Duration::from_nanos(nanos);
+            let bytes = 1024;
+            Transfer { bytes, elapsed }.bytes_per_second()
+        };
+        assert_eq!(speed(0), 0);
+        assert_eq!(speed(1), 1_024_000_000_000);
     }
 
     #[test]

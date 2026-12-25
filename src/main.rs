@@ -3,6 +3,7 @@ mod cli;
 mod client;
 mod completer;
 mod interrupt;
+mod legacy;
 mod summary;
 mod tests;
 mod transfer;
@@ -16,14 +17,10 @@ use clap_complete::CompleteEnv;
 use cli::{Options, Test};
 use client::{build_connection_plan, connect_plan};
 use interrupt::Interrupt;
-use log::{debug, error, trace, LevelFilter};
+use log::{debug, error, trace, warn, LevelFilter};
 use simple_logger::SimpleLogger;
-use summary::Record;
-use tabled::{
-    settings::{themes::BorderCorrection, Alignment, Span},
-    Table,
-};
-use tests::{run_echo_test, run_speed_test, summarize_echo_test, summarize_speed_test, Transfers};
+use summary::{Latencies, Summary};
+use tests::{run_echo_test, run_speed_test, Transfers};
 use util::Formatter;
 
 #[tokio::main]
@@ -127,65 +124,29 @@ async fn main() -> ExitCode {
     if interrupt.happened() {
         exit_code = ExitCode::from(interrupt::EXIT_STATUS);
     }
-    let echo_test_result = summarize_echo_test(latencies, opts.char_count, &formatter);
-    let speed_test_result = summarize_speed_test(&transfers, &formatter);
+    if (1..20).contains(&latencies.len()) {
+        warn!("Insufficient data points for accurate latency measurement");
+    }
+    let summary = Summary {
+        connect: ssh_connect_time,
+        latencies: Latencies::new(latencies),
+        upload: transfers.upload,
+        download: transfers.download,
+    };
 
     // Output results
+    legacy::log_details(&summary, &formatter);
     match opts.format {
         cli::Format::Table => {
-            let mut data = vec![Record::new(
-                "SSH",
-                "Connect time",
-                formatter.format_duration(ssh_connect_time),
-            )];
-            let mut modifications = vec![];
-            let mut row_count = 1;
-            if let Some(result) = echo_test_result {
-                let records = result.to_formatted_frame();
-                let Ok(span) = records.len().try_into() else {
-                    unreachable!("records length always fits in isize")
-                };
-                modifications.push(((row_count + 1, 0), Span::row(span)));
-                row_count += records.len();
-                data.extend(records);
-            }
-            if let Some(result) = speed_test_result {
-                let records = result.to_formatted_frame();
-                let Ok(span) = records.len().try_into() else {
-                    unreachable!("records length always fits in isize")
-                };
-                modifications.push(((row_count + 1, 0), Span::row(span)));
-                data.extend(records);
-            }
-            let mut table = Table::new(data);
-            modifications.into_iter().for_each(|(span, span_mod)| {
-                table.modify(span, span_mod);
-            });
-            opts.table_style
-                .stylize(&mut table)
-                .with(Alignment::center())
-                .with(Alignment::center_vertical())
-                .with(BorderCorrection::span());
-            println!("{table}");
+            println!("{}", legacy::table(&summary, &formatter, &opts.table_style));
         }
-        cli::Format::Json => {
-            let mut json = serde_json::json!({
-                "ssh_connect_time": formatter.format_duration(ssh_connect_time),
-            });
-            if let Some(result) = echo_test_result {
-                json["echo_test"] = serde_json::json!(result);
+        cli::Format::Json => match legacy::json(&summary, &formatter) {
+            Ok(json) => println!("{json}"),
+            Err(e) => {
+                error!("Failed to serialize JSON output: {e}");
+                return ExitCode::FAILURE;
             }
-            if let Some(result) = speed_test_result {
-                json["speed_test"] = serde_json::json!(result);
-            }
-            match serde_json::to_string_pretty(&json) {
-                Ok(s) => println!("{s}"),
-                Err(e) => {
-                    error!("Failed to serialize JSON output: {e}");
-                    return ExitCode::FAILURE;
-                }
-            }
-        }
+        },
     }
 
     // Waiting for key input before exiting

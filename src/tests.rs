@@ -5,15 +5,11 @@ use std::{
 };
 
 use indicatif::{ProgressBar, ProgressState, ProgressStyle};
-use log::{debug, info, log_enabled, trace, warn, Level};
+use log::{debug, info, trace};
 use russh::{client, Channel, ChannelMsg};
 use russh_sftp::client::{error as sftp, RawSftpSession};
 
-use crate::{
-    summary::{EchoTestSummary, SpeedTestResult, SpeedTestSummary},
-    transfer::{self, Transfer},
-    util::Formatter,
-};
+use crate::transfer::{self, Transfer};
 
 #[derive(Debug)]
 pub enum TestError {
@@ -224,7 +220,7 @@ pub async fn run_echo_test<H: client::Handler>(
     char_count: usize,
     time_limit: Option<f64>,
     timeout: f64,
-    latencies: &mut Vec<u128>,
+    latencies: &mut Vec<Duration>,
 ) -> Result<(), TestError> {
     info!("Running echo latency test");
     debug!("Running echo test with command: {echo_cmd:?}");
@@ -240,7 +236,7 @@ pub async fn run_echo_test<H: client::Handler>(
     progress_bar.set_style(get_progress_bar_style("Echo test", "{pos}/{len}"));
     let measurement = async {
         for char in ECHO_CHARS.chunks(1).cycle().take(char_count) {
-            latencies.push(echo.round_trip(char).await?.as_nanos());
+            latencies.push(echo.round_trip(char).await?);
             progress_bar.inc(1);
         }
         Ok::<_, TestError>(())
@@ -257,59 +253,6 @@ pub async fn run_echo_test<H: client::Handler>(
         return Err(TestError::EmptyEchoResult);
     }
     Ok(())
-}
-
-/// Calculates the latency statistics, if there was any echo.
-pub fn summarize_echo_test(
-    mut latencies: Vec<u128>,
-    char_count: usize,
-    formatter: &Formatter,
-) -> Option<EchoTestSummary> {
-    latencies.sort_unstable();
-    let result = EchoTestSummary::from_latencies(&latencies, formatter)?;
-    if result.char_sent < 20 {
-        warn!("Insufficient data points for accurate latency measurement");
-    }
-
-    if log_enabled!(Level::Info) {
-        let p1_latency = Duration::from_nanos(
-            latencies
-                .iter()
-                .rev()
-                .nth(result.char_sent / 100)
-                .unwrap()
-                .to_owned() as u64,
-        );
-        let p5_latency = Duration::from_nanos(
-            latencies
-                .iter()
-                .rev()
-                .nth(result.char_sent / 20)
-                .unwrap()
-                .to_owned() as u64,
-        );
-        let p10_latency = Duration::from_nanos(
-            latencies
-                .iter()
-                .rev()
-                .nth(result.char_sent / 10)
-                .unwrap()
-                .to_owned() as u64,
-        );
-        info!(
-            "Sent {}/{char_count}, Latency:\n\tMean:\t{}\n\tStd:\t{}\n\tMin:\t{}\n\tMedian:\t{}\n\tMax:\t{}\n\t1% High:\t{}\n\t5% High:\t{}\n\t10% High:\t{}",
-            result.char_sent,
-            result.avg_latency,
-            result.std_latency,
-            result.min_latency,
-            result.med_latency,
-            result.max_latency,
-            formatter.format_duration(p1_latency),
-            formatter.format_duration(p5_latency),
-            formatter.format_duration(p10_latency)
-        );
-    }
-    Some(result)
 }
 
 async fn open_sftp<H: client::Handler>(
@@ -352,8 +295,8 @@ const TRANSFER_COUNT: &str = "{decimal_bytes}/{decimal_total_bytes}";
 /// What the speed test has moved so far.
 #[derive(Default)]
 pub struct Transfers {
-    upload: Option<Transfer>,
-    download: Option<Transfer>,
+    pub upload: Option<Transfer>,
+    pub download: Option<Transfer>,
 }
 
 /// Keeps `transfers` up to date, also with how far one got if the test ends
@@ -393,25 +336,6 @@ pub async fn run_speed_test<H: client::Handler>(
     })
     .await
     .map_err(|e| TestError::transfer("download", remote_path, &e))
-}
-
-/// Calculates the speeds, if anything was moved.
-pub fn summarize_speed_test(
-    transfers: &Transfers,
-    formatter: &Formatter,
-) -> Option<SpeedTestSummary> {
-    let result =
-        |transfer: Transfer| SpeedTestResult::new(transfer.bytes, transfer.elapsed, formatter);
-    let summary = SpeedTestSummary {
-        upload: transfers.upload.map(result),
-        download: transfers.download.map(result),
-    };
-    for (action, result) in [("Sent", &summary.upload), ("Received", &summary.download)] {
-        if let Some(SpeedTestResult { size, time, speed }) = result {
-            info!("{action} {size}, Time Elapsed: {time}, Average Speed: {speed}");
-        }
-    }
-    (summary.upload.is_some() || summary.download.is_some()).then_some(summary)
 }
 
 #[cfg(test)]
