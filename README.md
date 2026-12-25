@@ -131,34 +131,49 @@ devbox (alice@203.0.113.7:22)
 
 Use `-b` for another table style, such as `-b ascii` or `-b markdown`, and `--raw` for exact nanoseconds and bytes.
 
-Output results in JSON format:
+Output results in JSON format, where all numbers are exact and have their unit in the name:
 
 ```sh
-$ sshping user@host -H -o json
+$ sshping devbox -o json
 {
   "echo_test": {
-    "avg_latency": "12us 135ns",
-    "char_sent": 1000,
-    "max_latency": "70us 550ns",
-    "med_latency": "10us 943ns",
-    "min_latency": "6us 690ns",
-    "std_latency": "4us 580ns"
+    "jitter_ns": 3104518,
+    "max_ns": 134220915,
+    "mean_ns": 46310277,
+    "median_ns": 45101047,
+    "min_ns": 42713860,
+    "p95_ns": 48702113,
+    "p99_ns": 55519340,
+    "received": 1000,
+    "requested": 1000,
+    "std_dev_ns": 4871206
   },
+  "host": "devbox (alice@203.0.113.7:22)",
   "speed_test": {
     "download": {
-      "size": "8.00 MB",
-      "speed": "88.4 MB/s",
-      "time": "90ms 516us"
+      "bytes": 8000000,
+      "bytes_per_sec": 15683053,
+      "elapsed_ns": 510104733,
+      "requested_bytes": 8000000
     },
     "upload": {
-      "size": "8.00 MB",
-      "speed": "123 MB/s",
-      "time": "64ms 781us"
+      "bytes": 8000000,
+      "bytes_per_sec": 12802643,
+      "elapsed_ns": 624870951,
+      "requested_bytes": 8000000
     }
   },
-  "ssh_connect_time": "35ms 998us"
+  "ssh_connect": {
+    "auth_ns": 145880172,
+    "key_exchange_ns": 76104358,
+    "route": "tcp",
+    "total_ns": 262200471,
+    "transport_ns": 40210388
+  }
 }
 ```
+
+A test that didn't run or got no result is left out. The exit status tells why: 1 if something failed, or 130 after Ctrl-C.
 
 ## Contributing
 

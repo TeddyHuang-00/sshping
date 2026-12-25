@@ -1,7 +1,9 @@
-//! The results as a table: one line per test, and the details next to it.
+//! The results as a table, with one line per test and the details next to it,
+//! or as JSON.
 
 use std::time::Duration;
 
+use serde_json::{json, Value};
 use tabled::{
     builder::Builder,
     settings::{object::Columns, Alignment},
@@ -13,6 +15,56 @@ use crate::{
     transfer::Transfer,
     units::Style,
 };
+
+/// Everything in numbers, with the unit in the name. Tests that did not run or
+/// got no result are left out.
+pub fn json(summary: &Summary) -> Value {
+    let nanos = |time: Duration| time.as_nanos() as u64;
+    let transfer = |transfer: Transfer| {
+        json!({
+            "requested_bytes": summary.requested_bytes,
+            "bytes": transfer.bytes,
+            "elapsed_ns": nanos(transfer.elapsed),
+            "bytes_per_sec": transfer.bytes_per_second(),
+        })
+    };
+
+    let connect = summary.connect;
+    let mut json = json!({
+        "host": summary.host,
+        "ssh_connect": {
+            "total_ns": nanos(connect.total),
+            "route": connect.route,
+            "transport_ns": nanos(connect.transport),
+            "key_exchange_ns": nanos(connect.key_exchange),
+            "auth_ns": nanos(connect.auth),
+        },
+    });
+    if let Some(time) = connect.jump_hosts {
+        json["ssh_connect"]["jump_hosts_ns"] = nanos(time).into();
+    }
+    if let Some(latencies) = &summary.latencies {
+        json["echo_test"] = json!({
+            "requested": summary.requested_echoes,
+            "received": latencies.count(),
+            "min_ns": nanos(latencies.min()),
+            "mean_ns": nanos(latencies.mean()),
+            "median_ns": nanos(latencies.median()),
+            "p95_ns": nanos(latencies.percentile(95)),
+            "p99_ns": nanos(latencies.percentile(99)),
+            "max_ns": nanos(latencies.max()),
+            "std_dev_ns": nanos(latencies.std_dev()),
+            "jitter_ns": nanos(latencies.jitter()),
+        });
+    }
+    if let Some(upload) = summary.upload {
+        json["speed_test"]["upload"] = transfer(upload);
+    }
+    if let Some(download) = summary.download {
+        json["speed_test"]["download"] = transfer(download);
+    }
+    json
+}
 
 /// How many bars the latencies are drawn with.
 const BARS: usize = 38;
@@ -117,7 +169,7 @@ pub fn bars(samples: &[Duration], width: usize) -> String {
 mod tests {
     use std::time::Duration;
 
-    use super::{bars, table};
+    use super::{bars, json, table};
     use crate::{
         cli::TableStyle,
         client::ConnectTime,
@@ -126,20 +178,9 @@ mod tests {
         units::Style,
     };
 
-    #[test]
-    fn bars_keep_spikes_and_start_at_zero() {
-        let mut samples = vec![Duration::from_millis(50); 100];
-        samples[42] = Duration::from_millis(100);
-        assert_eq!(bars(&samples, 10), "▄▄▄▄█▄▄▄▄▄");
-        assert_eq!(bars(&samples[..3], 10), "███");
-        assert_eq!(bars(&[], 10), "");
-        assert_eq!(bars(&[Duration::ZERO], 10), "▁");
-    }
-
-    #[test]
-    fn table_shows_what_there_is() {
+    fn example() -> Summary {
         let ms = Duration::from_millis;
-        let summary = Summary {
+        Summary {
             host: "devbox (alice@203.0.113.7:22)".to_string(),
             connect: ConnectTime {
                 total: ms(255),
@@ -157,7 +198,21 @@ mod tests {
             }),
             download: None,
             requested_bytes: 8_000_000,
-        };
+        }
+    }
+
+    #[test]
+    fn bars_keep_spikes_and_start_at_zero() {
+        let mut samples = vec![Duration::from_millis(50); 100];
+        samples[42] = Duration::from_millis(100);
+        assert_eq!(bars(&samples, 10), "▄▄▄▄█▄▄▄▄▄");
+        assert_eq!(bars(&samples[..3], 10), "███");
+        assert_eq!(bars(&[], 10), "");
+        assert_eq!(bars(&[Duration::ZERO], 10), "▁");
+    }
+
+    #[test]
+    fn table_shows_what_there_is() {
         let expected = "\
 devbox (alice@203.0.113.7:22)
 ╭─────────┬───────────┬────────────────────────────────────────╮
@@ -169,8 +224,19 @@ devbox (alice@203.0.113.7:22)
 │         │           │ jitter 16.3 · 4 of 1000 echoes         │
 │ Upload  │ 4.00 MB/s │ 2.00 MB of 8.00 MB in 500 ms           │
 ╰─────────┴───────────┴────────────────────────────────────────╯";
-        let table = table(&summary, Style::Fitting, &TableStyle::Rounded);
+        let table = table(&example(), Style::Fitting, &TableStyle::Rounded);
         assert_eq!(squeezed(&table), squeezed(expected));
+    }
+
+    #[test]
+    fn json_has_numbers_and_leaves_out_what_is_missing() {
+        let json = json(&example());
+        assert_eq!(json["ssh_connect"]["total_ns"], 255_000_000);
+        assert_eq!(json["echo_test"]["median_ns"], 45_500_000);
+        assert_eq!(json["echo_test"]["received"], 4);
+        assert_eq!(json["speed_test"]["upload"]["bytes_per_sec"], 4_000_000);
+        assert!(json["speed_test"].get("download").is_none());
+        assert!(json["ssh_connect"].get("jump_hosts_ns").is_none());
     }
 
     /// Without the padding, which depends on the longest line.

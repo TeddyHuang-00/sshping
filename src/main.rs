@@ -171,6 +171,7 @@ async fn main() -> ExitCode {
             let style = opts.table_style.unwrap_or(TableStyle::Rounded);
             println!("{}", report::table(&summary, units, &style));
         }
+        cli::Format::Json if !opts.legacy => println!("{:#}", report::json(&summary)),
         cli::Format::Json => match legacy::json(&summary, &formatter) {
             Ok(json) => println!("{json}"),
             Err(e) => {
