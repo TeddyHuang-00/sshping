@@ -7,7 +7,7 @@ use std::{
 use indicatif::{ProgressBar, ProgressState, ProgressStyle};
 use log::{debug, info, log_enabled, trace, warn, Level};
 use russh::{client, Channel, ChannelMsg};
-use russh_sftp::client::RawSftpSession;
+use russh_sftp::client::{error as sftp, RawSftpSession};
 
 use crate::{
     summary::{EchoTestSummary, SpeedTestResult, SpeedTestSummary},
@@ -21,9 +21,35 @@ pub enum TestError {
     ChannelClosed,
     InvalidRemotePath,
     NoEcho(Duration),
-    EchoCommandExited { status: u32, stderr: String },
+    EchoCommandExited {
+        status: u32,
+        stderr: String,
+    },
     EmptyEchoResult,
+    NoSftp,
+    Transfer {
+        action: &'static str,
+        path: String,
+        reason: String,
+    },
     SummaryCreation(String),
+}
+
+impl TestError {
+    fn transfer(action: &'static str, path: &str, error: &sftp::Error) -> Self {
+        let reason = match error {
+            // Servers mostly repeat the status here, so don't print both.
+            sftp::Error::Status(status) if !status.error_message.is_empty() => {
+                status.error_message.clone()
+            }
+            error => error.to_string(),
+        };
+        Self::Transfer {
+            action,
+            path: path.to_string(),
+            reason,
+        }
+    }
 }
 
 impl fmt::Display for TestError {
@@ -44,6 +70,12 @@ impl fmt::Display for TestError {
                 write!(f, "Echo command exited with status {status}:\n{stderr}")
             }
             Self::EmptyEchoResult => write!(f, "Unable to get any echos in given time"),
+            Self::NoSftp => write!(f, "The server does not offer SFTP"),
+            Self::Transfer {
+                action,
+                path,
+                reason,
+            } => write!(f, "Could not {action} {path}: {reason}"),
             Self::SummaryCreation(msg) => write!(f, "Failed to summarize test result: {msg}"),
         }
     }
@@ -262,7 +294,7 @@ async fn open_sftp<H: client::Handler>(
     timeout: f64,
 ) -> Result<RawSftpSession, TestError> {
     trace!("Establishing SFTP channel");
-    let channel = session
+    let mut channel = session
         .channel_open_session()
         .await
         .map_err(|e| TestError::Ssh(e.to_string()))?;
@@ -270,12 +302,21 @@ async fn open_sftp<H: client::Handler>(
         .request_subsystem(true, "sftp")
         .await
         .map_err(|e| TestError::Ssh(e.to_string()))?;
+    loop {
+        match channel.wait().await {
+            Some(ChannelMsg::Success) => break,
+            Some(ChannelMsg::Failure | ChannelMsg::Close) | None => return Err(TestError::NoSftp),
+            Some(_) => {}
+        }
+    }
     let sftp = RawSftpSession::new(channel.into_stream());
     sftp.set_timeout(timeout.ceil() as u64);
-    sftp.init()
-        .await
-        .map_err(|e| TestError::Ssh(e.to_string()))?;
-    Ok(sftp)
+    match sftp.init().await {
+        Ok(_) => Ok(sftp),
+        Err(error @ sftp::Error::Timeout) => Err(TestError::Ssh(error.to_string())),
+        // The request was granted, but the program behind it is missing.
+        Err(_) => Err(TestError::NoSftp),
+    }
 }
 
 pub async fn run_speed_test<H: client::Handler>(
@@ -305,7 +346,7 @@ pub async fn run_speed_test<H: client::Handler>(
         progress_bar.set_position(so_far.bytes);
     })
     .await
-    .map_err(|e| TestError::Ssh(e.to_string()))?;
+    .map_err(|e| TestError::transfer("upload to", remote_path, &e))?;
     progress_bar.finish_and_clear();
     let upload = SpeedTestResult::new(uploaded.bytes, uploaded.elapsed, formatter);
     info!(
@@ -322,7 +363,7 @@ pub async fn run_speed_test<H: client::Handler>(
         progress_bar.set_position(so_far.bytes);
     })
     .await
-    .map_err(|e| TestError::Ssh(e.to_string()))?;
+    .map_err(|e| TestError::transfer("download", remote_path, &e))?;
     progress_bar.finish_and_clear();
     let download = SpeedTestResult::new(downloaded.bytes, downloaded.elapsed, formatter);
     info!(
