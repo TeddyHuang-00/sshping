@@ -9,7 +9,7 @@ mod tests;
 mod transfer;
 mod util;
 
-use std::{env, io::Read, process::ExitCode, time::Instant};
+use std::{env, io::Read, process::ExitCode};
 
 use auth::Prompter;
 use clap::{CommandFactory, Parser};
@@ -66,8 +66,7 @@ async fn main() -> ExitCode {
     debug!("Port: {}", opts.target.port);
 
     let mut prompter = Prompter::default();
-    let connect_start = Instant::now();
-    let session = match connect_plan(
+    let connection = match connect_plan(
         &plan,
         opts.ssh_timeout,
         opts.password.as_deref(),
@@ -75,13 +74,13 @@ async fn main() -> ExitCode {
     )
     .await
     {
-        Ok(session) => session,
+        Ok(connection) => connection,
         Err(e) => {
             error!("Failed to connect/authenticate: {e}");
             return ExitCode::FAILURE;
         }
     };
-    let ssh_connect_time = connect_start.elapsed() - prompter.waited;
+    let session = connection.session;
 
     // Running tests, whose results so far still count if one fails or is
     // stopped
@@ -128,7 +127,7 @@ async fn main() -> ExitCode {
         warn!("Insufficient data points for accurate latency measurement");
     }
     let summary = Summary {
-        connect: ssh_connect_time,
+        connect: connection.time,
         latencies: Latencies::new(latencies),
         upload: transfers.upload,
         download: transfers.download,

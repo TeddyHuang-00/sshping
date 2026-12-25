@@ -85,7 +85,7 @@ impl Results {
                 .map(|latencies| EchoTest::new(latencies, formatter)),
             speed_test: (summary.upload.is_some() || summary.download.is_some())
                 .then_some(speed_test),
-            ssh_connect_time: formatter.format_duration(summary.connect),
+            ssh_connect_time: formatter.format_duration(summary.connect.total),
         }
     }
 }
@@ -152,6 +152,17 @@ pub fn table(summary: &Summary, formatter: &Formatter, style: &TableStyle) -> St
 }
 
 pub fn log_details(summary: &Summary, formatter: &Formatter) {
+    let connect = summary.connect;
+    for (part, time) in [
+        ("jump hosts", connect.jump_hosts),
+        ("reaching the host", Some(connect.transport)),
+        ("key exchange", Some(connect.key_exchange)),
+        ("authentication", Some(connect.auth)),
+    ] {
+        if let Some(time) = time {
+            info!("Time for {part}: {}", formatter.format_duration(time));
+        }
+    }
     if let Some(latencies) = &summary.latencies
         && log_enabled!(Level::Info)
     {

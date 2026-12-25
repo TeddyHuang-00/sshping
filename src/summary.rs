@@ -2,10 +2,10 @@
 
 use std::time::Duration;
 
-use crate::transfer::Transfer;
+use crate::{client::ConnectTime, transfer::Transfer};
 
 pub struct Summary {
-    pub connect: Duration,
+    pub connect: ConnectTime,
     pub latencies: Option<Latencies>,
     pub upload: Option<Transfer>,
     pub download: Option<Transfer>,

@@ -2,12 +2,16 @@ use std::{
     fmt,
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use log::{debug, error};
 use russh::client::{self, DisconnectReason};
 use russh_config::{parse, Config};
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    net::TcpStream,
+};
 
 use crate::{
     auth::{authenticate_all, Prompter},
@@ -84,6 +88,13 @@ pub struct Endpoint {
 }
 
 impl Endpoint {
+    fn unreachable(&self, reason: &dyn fmt::Display) -> ClientError {
+        ClientError::Connect {
+            host: self.host.clone(),
+            source: reason.to_string(),
+        }
+    }
+
     async fn authenticate(
         &self,
         mut session: client::Handle<SshHandler>,
@@ -132,12 +143,8 @@ pub enum ClientError {
         host: String,
         source: String,
     },
-    Timeout {
-        context: &'static str,
-        host: String,
-    },
+    Timeout(String),
     Auth(String),
-    Route(String),
 }
 
 impl fmt::Display for ClientError {
@@ -150,11 +157,8 @@ impl fmt::Display for ClientError {
             Self::Connect { host, source } => {
                 write!(f, "Failed to connect to {host}: {source}")
             }
-            Self::Timeout { context, host } => {
-                write!(f, "Connection timeout when {context} {host}")
-            }
+            Self::Timeout(host) => write!(f, "Connection timeout when connecting to {host}"),
             Self::Auth(msg) => write!(f, "{msg}"),
-            Self::Route(msg) => write!(f, "{msg}"),
         }
     }
 }
@@ -263,54 +267,91 @@ fn build_route(
     Ok(proxy_command.map_or(Route::Direct, Route::ProxyCommand))
 }
 
+/// How long each part of connecting took, without the time spent typing.
+#[derive(Clone, Copy, Debug)]
+pub struct ConnectTime {
+    pub total: Duration,
+    /// Everything up to the last jump host being ready.
+    pub jump_hosts: Option<Duration>,
+    /// Reaching the port of the target: over TCP, a proxy command, or a tunnel.
+    pub transport: Duration,
+    pub key_exchange: Duration,
+    pub auth: Duration,
+}
+
+pub struct Connection {
+    pub session: client::Handle<SshHandler>,
+    pub time: ConnectTime,
+}
+
 pub async fn connect_plan(
     plan: &ConnectionPlan,
     timeout: f64,
     password: Option<&str>,
     prompter: &mut Prompter,
-) -> Result<client::Handle<SshHandler>> {
-    match &plan.route {
-        Route::Direct => {
-            let session = connect_via(Transport::Direct(&plan.target), timeout).await?;
-            plan.target
-                .authenticate(session, password, timeout, prompter)
-                .await
+) -> Result<Connection> {
+    let start = Instant::now();
+    let mut jump_hosts = None;
+    let mut transport = match &plan.route {
+        Route::ProxyCommand(config) => Transport::ProxyCommand(config),
+        Route::Direct | Route::ProxyJump(_) => Transport::Direct,
+    };
+    if let Route::ProxyJump(hops) = &plan.route {
+        for hop in hops {
+            let hop = connect_hop(transport, hop, timeout, password, prompter).await?;
+            transport = Transport::Jump(hop.session);
         }
-        Route::ProxyCommand(config) => {
-            let session =
-                connect_via(Transport::ProxyCommand(config, &plan.target), timeout).await?;
-            plan.target
-                .authenticate(session, password, timeout, prompter)
-                .await
-        }
-        Route::ProxyJump(hops) => {
-            let mut iter = hops.iter();
-            let first = iter.next().ok_or_else(|| {
-                ClientError::Route("ProxyJump route unexpectedly empty".to_string())
-            })?;
-            let mut upstream = first
-                .authenticate(
-                    connect_via(Transport::Direct(first), timeout).await?,
-                    password,
-                    timeout,
-                    prompter,
-                )
-                .await?;
-
-            for hop in iter {
-                let session = connect_via(Transport::Jump(&mut upstream, hop), timeout).await?;
-                upstream = hop
-                    .authenticate(session, password, timeout, prompter)
-                    .await?;
-            }
-
-            let target_session =
-                connect_via(Transport::Jump(&mut upstream, &plan.target), timeout).await?;
-            plan.target
-                .authenticate(target_session, password, timeout, prompter)
-                .await
-        }
+        jump_hosts = Some(start.elapsed() - prompter.waited);
     }
+    let target = connect_hop(transport, &plan.target, timeout, password, prompter).await?;
+    Ok(Connection {
+        session: target.session,
+        time: ConnectTime {
+            total: start.elapsed() - prompter.waited,
+            jump_hosts,
+            ..target.time
+        },
+    })
+}
+
+/// Connects and logs in to one host.
+async fn connect_hop(
+    transport: Transport<'_>,
+    endpoint: &Endpoint,
+    timeout: f64,
+    password: Option<&str>,
+    prompter: &mut Prompter,
+) -> Result<Connection> {
+    let limit = Duration::from_secs_f64(timeout);
+    let start = Instant::now();
+    let stream = tokio::time::timeout(limit, transport.reach(endpoint))
+        .await
+        .map_err(|_| ClientError::Timeout(endpoint.host.clone()))??;
+    let reached = start.elapsed();
+
+    let left = limit.saturating_sub(reached);
+    let handshake = client::connect_stream(client_config(timeout), stream, SshHandler);
+    let session = tokio::time::timeout(left, handshake)
+        .await
+        .map_err(|_| ClientError::Timeout(endpoint.host.clone()))?
+        .map_err(|e| endpoint.unreachable(&e))?;
+    let exchanged = start.elapsed();
+
+    let waited = prompter.waited;
+    let session = endpoint
+        .authenticate(session, password, timeout, prompter)
+        .await?;
+    let total = start.elapsed() - (prompter.waited - waited);
+    Ok(Connection {
+        session,
+        time: ConnectTime {
+            total,
+            jump_hosts: None,
+            transport: reached,
+            key_exchange: exchanged - reached,
+            auth: total - exchanged,
+        },
+    })
 }
 
 pub fn resolve_identity(
@@ -462,62 +503,43 @@ fn parse_proxy_jump(proxy_jump: &str) -> Result<Vec<JumpSpec>> {
         .collect()
 }
 
+/// How to get to the port of a host.
 enum Transport<'a> {
-    Direct(&'a Endpoint),
-    ProxyCommand(&'a Config, &'a Endpoint),
-    Jump(&'a mut client::Handle<SshHandler>, &'a Endpoint),
+    Direct,
+    ProxyCommand(&'a Config),
+    /// Through the host that this session is connected to.
+    Jump(client::Handle<SshHandler>),
 }
 
-async fn connect_via(transport: Transport<'_>, timeout: f64) -> Result<client::Handle<SshHandler>> {
-    match transport {
-        Transport::Direct(endpoint) => {
-            let addr = (endpoint.host.as_str(), endpoint.port);
-            connect_with_timeout(
-                "connecting to",
-                &endpoint.host,
-                timeout,
-                client::connect(client_config(timeout), addr, SshHandler),
-            )
-            .await
-        }
-        Transport::ProxyCommand(config, endpoint) => {
-            let stream = config.stream().await.map_err(|e| ClientError::Connect {
-                host: endpoint.host.clone(),
-                source: format!("Failed to connect through ProxyCommand: {e}"),
-            })?;
-            connect_with_timeout(
-                "stream-connecting through ProxyCommand to",
-                &endpoint.host,
-                timeout,
-                client::connect_stream(client_config(timeout), stream, SshHandler),
-            )
-            .await
-        }
-        Transport::Jump(upstream, endpoint) => {
-            let tunnel = upstream.channel_open_direct_tcpip(
-                endpoint.host.clone(),
-                endpoint.port as u32,
-                "127.0.0.1",
-                0,
-            );
-            let channel = tokio::time::timeout(Duration::from_secs_f64(timeout), tunnel)
-                .await
-                .map_err(|_| ClientError::Timeout {
-                    context: "opening a tunnel to",
-                    host: endpoint.host.clone(),
-                })?
-                .map_err(|e| ClientError::Connect {
-                    host: endpoint.host.clone(),
-                    source: format!("Failed to open direct-tcpip channel: {e}"),
-                })?;
-            connect_with_timeout(
-                "stream-connecting to",
-                &endpoint.host,
-                timeout,
-                client::connect_stream(client_config(timeout), channel.into_stream(), SshHandler),
-            )
-            .await
-        }
+trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
+
+impl Transport<'_> {
+    async fn reach(self, endpoint: &Endpoint) -> Result<Box<dyn Stream>> {
+        Ok(match self {
+            Self::Direct => Box::new(
+                TcpStream::connect((endpoint.host.as_str(), endpoint.port))
+                    .await
+                    .map_err(|e| endpoint.unreachable(&e))?,
+            ),
+            Self::ProxyCommand(config) => Box::new(config.stream().await.map_err(|e| {
+                endpoint.unreachable(&format!("Failed to run the ProxyCommand: {e}"))
+            })?),
+            Self::Jump(session) => Box::new(
+                session
+                    .channel_open_direct_tcpip(
+                        endpoint.host.clone(),
+                        endpoint.port.into(),
+                        "127.0.0.1",
+                        0,
+                    )
+                    .await
+                    .map_err(|e| {
+                        endpoint.unreachable(&format!("The jump host could not open a tunnel: {e}"))
+                    })?
+                    .into_stream(),
+            ),
+        })
     }
 }
 
@@ -662,28 +684,6 @@ fn client_config(timeout: f64) -> Arc<client::Config> {
         window_size: RECEIVE_WINDOW,
         ..Default::default()
     })
-}
-
-async fn connect_with_timeout<F>(
-    context: &'static str,
-    host: &str,
-    timeout: f64,
-    future: F,
-) -> Result<client::Handle<SshHandler>>
-where
-    F: std::future::Future<Output = std::result::Result<client::Handle<SshHandler>, russh::Error>>,
-{
-    match tokio::time::timeout(Duration::from_secs_f64(timeout), future).await {
-        Ok(Ok(session)) => Ok(session),
-        Ok(Err(e)) => Err(ClientError::Connect {
-            host: host.to_string(),
-            source: e.to_string(),
-        }),
-        Err(_) => Err(ClientError::Timeout {
-            context,
-            host: host.to_string(),
-        }),
-    }
 }
 
 #[cfg(test)]
