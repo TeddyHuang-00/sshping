@@ -215,6 +215,7 @@ pub fn build_connection_plan(opts: &mut Options) -> Result<ConnectionPlan> {
         opts.config.as_deref(),
         &target.auth.user,
         cli_identity.as_ref(),
+        opts.agent,
     )?;
 
     Ok(ConnectionPlan { target, route })
@@ -226,11 +227,14 @@ fn build_route(
     ssh_config: Option<&Path>,
     default_user: &str,
     cli_identity: Option<&PathBuf>,
+    use_agent: bool,
 ) -> Result<Route> {
     if let Some(proxy_jump) = proxy_jump {
         let hops = parse_proxy_jump(proxy_jump)?
             .into_iter()
-            .map(|spec| resolve_jump_endpoint(&spec, ssh_config, default_user, cli_identity))
+            .map(|spec| {
+                resolve_jump_endpoint(&spec, ssh_config, default_user, cli_identity, use_agent)
+            })
             .collect::<Result<Vec<_>>>()?;
         return Ok(if hops.is_empty() {
             Route::Direct
@@ -324,6 +328,7 @@ fn resolve_jump_endpoint(
     ssh_config: Option<&Path>,
     default_user: &str,
     cli_identity: Option<&PathBuf>,
+    use_agent: bool,
 ) -> Result<Endpoint> {
     let mut host = spec.host.clone();
     let mut host_config_user = None;
@@ -370,7 +375,7 @@ fn resolve_jump_endpoint(
         auth: AuthSpec {
             user,
             identity,
-            use_agent: true,
+            use_agent,
             user_source,
             identity_source,
         },
