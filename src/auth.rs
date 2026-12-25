@@ -2,6 +2,7 @@ use std::{
     env, fmt,
     future::Future,
     io::{self, IsTerminal},
+    iter,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -11,7 +12,8 @@ use log::{debug, info, warn};
 use russh::{
     client::{self, AuthResult},
     keys::{
-        self, agent::client::AgentClient, decode_secret_key, PrivateKey, PrivateKeyWithHashAlg,
+        self, agent::client::AgentClient, decode_secret_key, Algorithm, HashAlg, PrivateKey,
+        PrivateKeyWithHashAlg,
     },
     MethodKind, MethodSet,
 };
@@ -153,6 +155,19 @@ fn load_key(path: &Path, password: Option<&str>) -> Result<PrivateKey, Failure> 
     }
 }
 
+/// The hash to sign with, which only RSA keys have a choice of. Finding out
+/// takes a second when the server doesn't say, so don't ask for other keys.
+async fn signature_hash<H: client::Handler>(
+    session: &client::Handle<H>,
+    mut keys: impl Iterator<Item = Algorithm>,
+) -> Result<Option<HashAlg>, Failure> {
+    if !keys.any(Algorithm::is_rsa) {
+        return Ok(None);
+    }
+    let supported = session.best_supported_rsa_hash().await;
+    supported.map(Option::flatten).map_err(Failure::other)
+}
+
 async fn authenticate_publickey<H: client::Handler>(
     session: &mut client::Handle<H>,
     user: &str,
@@ -161,15 +176,8 @@ async fn authenticate_publickey<H: client::Handler>(
     timeout: f64,
 ) -> Result<(), Failure> {
     let key = load_key(identity, password)?;
-
-    // Get the best supported RSA hash algorithm for the connection
-    let rsa_hash = session
-        .best_supported_rsa_hash()
-        .await
-        .map_err(Failure::other)?
-        .flatten();
-
-    let key = PrivateKeyWithHashAlg::new(Arc::new(key), rsa_hash);
+    let hash = signature_hash(session, iter::once(key.algorithm())).await?;
+    let key = PrivateKeyWithHashAlg::new(Arc::new(key), hash);
     answer(timeout, session.authenticate_publickey(user, key)).await?;
     info!("Public key authentication succeeded");
     Ok(())
@@ -230,18 +238,14 @@ async fn authenticate_agent<H: client::Handler>(
         return Err(Failure::other("it holds no keys"));
     }
 
-    // Get the best supported RSA hash algorithm for the connection
-    let rsa_hash = session
-        .best_supported_rsa_hash()
-        .await
-        .map_err(Failure::other)?
-        .flatten();
+    let algorithms = identities.iter().map(|key| key.public_key().algorithm());
+    let hash = signature_hash(session, algorithms).await?;
 
     // Try each identity
     for identity in &identities {
         let public_key = identity.public_key().into_owned();
         let request =
-            session.authenticate_publickey_with(user.to_string(), public_key, rsa_hash, &mut agent);
+            session.authenticate_publickey_with(user.to_string(), public_key, hash, &mut agent);
         match answer(timeout, request).await {
             Ok(()) => {
                 debug!("SSH agent authentication succeeded");
