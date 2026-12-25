@@ -101,6 +101,10 @@ jobs:
             script: test_speed.sh
           - name: default-key
             script: test_default_key.sh
+          - name: output
+            script: test_output.sh
+          - name: interrupt
+            script: test_interrupt.sh
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
