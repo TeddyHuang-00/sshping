@@ -93,11 +93,12 @@ impl From<String> for TestError {
     }
 }
 
-fn get_progress_bar_style(test_name: &str) -> ProgressStyle {
+/// `count` is the template for how much is done, in the unit of the test.
+fn get_progress_bar_style(test_name: &str, count: &str) -> ProgressStyle {
     ProgressStyle::default_bar()
         .template(
             &format!(
-                "{name} {{spinner:.green}} [{{elapsed_precise}}] [{{wide_bar:.cyan/blue}}] {{bytes}}/{{total_bytes}} ({{eta}})",
+                "{name} {{spinner:.green}} [{{elapsed_precise}}] [{{wide_bar:.cyan/blue}}] {count} ({{eta}})",
                 name = test_name
             )
         )
@@ -236,7 +237,7 @@ pub async fn run_echo_test<H: client::Handler>(
 
     trace!("Testing echo latency");
     let progress_bar = ProgressBar::new(char_count as u64);
-    progress_bar.set_style(get_progress_bar_style("Echo test"));
+    progress_bar.set_style(get_progress_bar_style("Echo test", "{pos}/{len}"));
     let measurement = async {
         for char in ECHO_CHARS.chunks(1).cycle().take(char_count) {
             latencies.push(echo.round_trip(char).await?.as_nanos());
@@ -345,6 +346,9 @@ async fn open_sftp<H: client::Handler>(
     }
 }
 
+/// In decimal units, like the results.
+const TRANSFER_COUNT: &str = "{decimal_bytes}/{decimal_total_bytes}";
+
 /// What the speed test has moved so far.
 #[derive(Default)]
 pub struct Transfers {
@@ -371,7 +375,7 @@ pub async fn run_speed_test<H: client::Handler>(
 
     info!("Running upload speed test");
     let progress_bar = ProgressBar::new(size);
-    progress_bar.set_style(get_progress_bar_style("Upload test"));
+    progress_bar.set_style(get_progress_bar_style("Upload test", TRANSFER_COUNT));
     transfer::upload(&sftp, remote_path, size, chunk_size, |so_far| {
         transfers.upload = Some(so_far);
         progress_bar.set_position(so_far.bytes);
@@ -382,7 +386,7 @@ pub async fn run_speed_test<H: client::Handler>(
 
     info!("Running download speed test");
     let progress_bar = ProgressBar::new(size);
-    progress_bar.set_style(get_progress_bar_style("Download test"));
+    progress_bar.set_style(get_progress_bar_style("Download test", TRANSFER_COUNT));
     transfer::download(&sftp, remote_path, size, chunk_size, |so_far| {
         transfers.download = Some(so_far);
         progress_bar.set_position(so_far.bytes);
