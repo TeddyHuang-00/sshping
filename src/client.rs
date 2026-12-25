@@ -629,9 +629,15 @@ fn parse_ssh_config(
 /// is used, so it takes twice OpenSSH's 2 MiB to keep as much under way.
 const RECEIVE_WINDOW: u32 = 4 * 1024 * 1024;
 
+/// How long OpenSSH's server waits for a login by default, and so how long
+/// there is to type a password.
+const LOGIN_GRACE: Duration = Duration::from_secs(120);
+
 fn client_config(timeout: f64) -> Arc<client::Config> {
     Arc::new(client::Config {
-        inactivity_timeout: Some(Duration::from_secs_f64(timeout)),
+        // Only a backstop: the login and the tests limit each of their steps to
+        // the timeout themselves, except for the time spent typing.
+        inactivity_timeout: Some(Duration::from_secs_f64(timeout).max(LOGIN_GRACE)),
         window_size: RECEIVE_WINDOW,
         ..Default::default()
     })
