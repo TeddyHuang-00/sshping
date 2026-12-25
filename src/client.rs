@@ -109,7 +109,9 @@ impl Endpoint {
 #[derive(Clone, Debug)]
 pub enum Route {
     Direct,
-    ProxyCommand(PathBuf),
+    /// Through the command in the section of the target, as looked up by the
+    /// name that was asked for, not by its HostName.
+    ProxyCommand(Box<Config>),
     ProxyJump(Vec<Endpoint>),
 }
 
@@ -177,17 +179,18 @@ pub fn build_connection_plan(opts: &mut Options) -> Result<ConnectionPlan> {
         && ssh_config.exists()
     {
         debug!("SSH Config: {:?}", ssh_config);
-        let config = parse_ssh_config_path(ssh_config, opts.target.host.as_str()).map_err(|e| {
-            ClientError::ConfigParse {
-                context: "configuration",
-                source: e.to_string(),
-            }
-        })?;
+        let mut config =
+            parse_ssh_config_path(ssh_config, opts.target.host.as_str()).map_err(|e| {
+                ClientError::ConfigParse {
+                    context: "configuration",
+                    source: e.to_string(),
+                }
+            })?;
         if !config.host().is_empty() {
             opts.target.host = config.host().to_string();
         }
-        if let Some(user) = config.host_config.user {
-            opts.target.user = user;
+        if let Some(user) = &config.host_config.user {
+            opts.target.user.clone_from(user);
             target_user_source = Source::TargetHostConfig;
         }
         if let Some(port) = config.host_config.port {
@@ -196,9 +199,15 @@ pub fn build_connection_plan(opts: &mut Options) -> Result<ConnectionPlan> {
         target_identity_from_config = config
             .host_config
             .identity_file
+            .as_ref()
             .and_then(|files| files.first().cloned());
-        proxy_jump = config.host_config.proxy_jump;
-        proxy_command = config.host_config.proxy_command;
+        proxy_jump = config.host_config.proxy_jump.clone();
+        if config.host_config.proxy_command.is_some() {
+            // For %r and %p, which may also come from the command line
+            config.host_config.user = Some(opts.target.user.clone());
+            config.host_config.port = Some(opts.target.port);
+            proxy_command = Some(Box::new(config));
+        }
     }
 
     let target_identity = resolve_identity(
@@ -220,7 +229,7 @@ pub fn build_connection_plan(opts: &mut Options) -> Result<ConnectionPlan> {
 
     let route = build_route(
         proxy_jump.as_deref(),
-        proxy_command.as_deref(),
+        proxy_command,
         opts.config.as_deref(),
         &target.auth.user,
         cli_identity.as_ref(),
@@ -232,7 +241,7 @@ pub fn build_connection_plan(opts: &mut Options) -> Result<ConnectionPlan> {
 
 fn build_route(
     proxy_jump: Option<&str>,
-    proxy_command: Option<&str>,
+    proxy_command: Option<Box<Config>>,
     ssh_config: Option<&Path>,
     default_user: &str,
     cli_identity: Option<&PathBuf>,
@@ -251,10 +260,7 @@ fn build_route(
             Route::ProxyJump(hops)
         });
     }
-    if let (Some(_), Some(cfg)) = (proxy_command, ssh_config.filter(|cfg| cfg.exists())) {
-        return Ok(Route::ProxyCommand(cfg.to_path_buf()));
-    }
-    Ok(Route::Direct)
+    Ok(proxy_command.map_or(Route::Direct, Route::ProxyCommand))
 }
 
 pub async fn connect_plan(
@@ -270,9 +276,9 @@ pub async fn connect_plan(
                 .authenticate(session, password, timeout, prompter)
                 .await
         }
-        Route::ProxyCommand(ssh_config) => {
+        Route::ProxyCommand(config) => {
             let session =
-                connect_via(Transport::ProxyCommand(ssh_config, &plan.target), timeout).await?;
+                connect_via(Transport::ProxyCommand(config, &plan.target), timeout).await?;
             plan.target
                 .authenticate(session, password, timeout, prompter)
                 .await
@@ -458,7 +464,7 @@ fn parse_proxy_jump(proxy_jump: &str) -> Result<Vec<JumpSpec>> {
 
 enum Transport<'a> {
     Direct(&'a Endpoint),
-    ProxyCommand(&'a PathBuf, &'a Endpoint),
+    ProxyCommand(&'a Config, &'a Endpoint),
     Jump(&'a mut client::Handle<SshHandler>, &'a Endpoint),
 }
 
@@ -474,15 +480,8 @@ async fn connect_via(transport: Transport<'_>, timeout: f64) -> Result<client::H
             )
             .await
         }
-        Transport::ProxyCommand(ssh_config, endpoint) => {
-            let parsed =
-                parse_ssh_config_path(ssh_config, endpoint.host.as_str()).map_err(|e| {
-                    ClientError::ConfigParse {
-                        context: "SSH config for ProxyCommand",
-                        source: e.to_string(),
-                    }
-                })?;
-            let stream = parsed.stream().await.map_err(|e| ClientError::Connect {
+        Transport::ProxyCommand(config, endpoint) => {
+            let stream = config.stream().await.map_err(|e| ClientError::Connect {
                 host: endpoint.host.clone(),
                 source: format!("Failed to connect through ProxyCommand: {e}"),
             })?;
@@ -691,9 +690,11 @@ where
 mod tests {
     use std::{fs, path::PathBuf, time::SystemTime};
 
+    use clap::Parser;
+
     use super::{
-        parse_proxy_jump, parse_ssh_config, parse_ssh_config_path, resolve_identity, resolve_user,
-        Source,
+        build_connection_plan, parse_proxy_jump, parse_ssh_config, parse_ssh_config_path,
+        resolve_identity, resolve_user, Options, Route, Source,
     };
 
     #[test]
@@ -739,6 +740,25 @@ mod tests {
         assert_eq!(config.host_config.user.as_deref(), Some("included"));
 
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn proxy_command_applies_to_an_alias() {
+        let path = std::env::temp_dir().join(format!("sshping-proxy-{}", std::process::id()));
+        fs::write(
+            &path,
+            "Host alias\nHostName 192.0.2.1\nProxyCommand nc %h %p\n",
+        )
+        .unwrap();
+        let config = path.to_str().unwrap();
+        let mut opts = Options::parse_from(["sshping", "-f", config, "alias:2200"]);
+        let plan = build_connection_plan(&mut opts);
+        fs::remove_file(&path).unwrap();
+
+        let Route::ProxyCommand(config) = plan.unwrap().route else {
+            panic!("ProxyCommand ignored");
+        };
+        assert_eq!((config.host(), config.port()), ("192.0.2.1", 2200));
     }
 
     #[test]
