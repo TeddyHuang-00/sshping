@@ -81,6 +81,7 @@ async fn main() -> ExitCode {
             &opts.echo_cmd,
             opts.char_count,
             opts.echo_timeout,
+            opts.ssh_timeout,
             &formatter,
         )
         .await

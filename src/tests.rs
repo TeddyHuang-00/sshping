@@ -1,5 +1,4 @@
 use std::{
-    collections::VecDeque,
     fmt,
     path::Path,
     time::{Duration, Instant},
@@ -11,7 +10,7 @@ use rand::{
     distr::{Distribution, Uniform},
     rng,
 };
-use russh::{client, ChannelMsg};
+use russh::{client, Channel, ChannelMsg};
 use russh_sftp::client::SftpSession;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -25,6 +24,7 @@ pub enum TestError {
     Ssh(String),
     ChannelClosed,
     InvalidRemotePath,
+    NoEcho(Duration),
     EmptyEchoResult,
     EmptyRemoteFile,
     SummaryCreation(String),
@@ -36,6 +36,11 @@ impl fmt::Display for TestError {
             Self::Ssh(msg) => write!(f, "{msg}"),
             Self::ChannelClosed => write!(f, "Channel closed unexpectedly"),
             Self::InvalidRemotePath => write!(f, "Invalid remote file path"),
+            Self::NoEcho(timeout) => write!(
+                f,
+                "No echo came back within {} seconds",
+                timeout.as_secs_f64()
+            ),
             Self::EmptyEchoResult => write!(f, "Unable to get any echos in given time"),
             Self::EmptyRemoteFile => write!(f, "Remote file is empty"),
             Self::SummaryCreation(msg) => write!(f, "Failed to summarize test result: {msg}"),
@@ -66,11 +71,97 @@ fn get_progress_bar_style(test_name: &str) -> ProgressStyle {
         .progress_chars("#>-")
 }
 
+/// The characters to echo, one at a time.
+const ECHO_CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+/// Echoed once before the test and not counted, because the first echo also
+/// waits for the remote shell and the echo command to start. A whole word, so
+/// that nothing the shell prints on the way is mistaken for it.
+const WARM_UP: &[u8] = b"sshpingWarmUp";
+
+/// A remote command that sends back everything it is sent.
+struct EchoChannel {
+    channel: Channel<client::Msg>,
+    received: Vec<u8>,
+    timeout: Duration,
+}
+
+impl EchoChannel {
+    async fn open<H: client::Handler>(
+        session: &client::Handle<H>,
+        command: &str,
+        timeout: Duration,
+    ) -> Result<Self, TestError> {
+        let channel = session
+            .channel_open_session()
+            .await
+            .map_err(|e| TestError::Ssh(e.to_string()))?;
+        // Use exec mode (no PTY line discipline/noise).
+        channel
+            .exec(false, command)
+            .await
+            .map_err(|e| TestError::Ssh(e.to_string()))?;
+        Ok(Self {
+            channel,
+            received: Vec::new(),
+            timeout,
+        })
+    }
+
+    /// Sends `bytes` and returns how long they took to come back.
+    async fn round_trip(&mut self, bytes: &[u8]) -> Result<Duration, TestError> {
+        let start = Instant::now();
+        self.channel
+            .data(bytes)
+            .await
+            .map_err(|e| TestError::Ssh(e.to_string()))?;
+        tokio::time::timeout(self.timeout, self.wait_for(bytes))
+            .await
+            .map_err(|_| TestError::NoEcho(self.timeout))??;
+        Ok(start.elapsed())
+    }
+
+    /// Waits for `bytes`, skipping anything else the remote side prints.
+    async fn wait_for(&mut self, bytes: &[u8]) -> Result<(), TestError> {
+        loop {
+            if let Some(end) = end_of(&self.received, bytes) {
+                self.received.drain(..end);
+                return Ok(());
+            }
+            // Only the last few bytes can still turn out to start an echo.
+            let stale = self.received.len().saturating_sub(bytes.len() - 1);
+            self.received.drain(..stale);
+
+            match self.channel.wait().await {
+                Some(ChannelMsg::Data { data }) => self.received.extend_from_slice(&data),
+                Some(ChannelMsg::ExitStatus { exit_status }) => {
+                    return Err(TestError::Ssh(format!(
+                        "Echo command exited unexpectedly with status {exit_status}"
+                    )));
+                }
+                Some(ChannelMsg::Eof | ChannelMsg::Close) | None => {
+                    return Err(TestError::ChannelClosed);
+                }
+                Some(_) => {}
+            }
+        }
+    }
+}
+
+/// Where the first occurrence of `needle` in `haystack` ends.
+fn end_of(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+        .map(|start| start + needle.len())
+}
+
 pub async fn run_echo_test<H: client::Handler>(
     session: &client::Handle<H>,
     echo_cmd: &str,
     char_count: usize,
     time_limit: Option<f64>,
+    timeout: f64,
     formatter: &Formatter,
 ) -> Result<EchoTestSummary, TestError> {
     info!("Running echo latency test");
@@ -78,93 +169,28 @@ pub async fn run_echo_test<H: client::Handler>(
     debug!("Number of characters to echo: {char_count:?}");
     debug!("Time limit for echo: {time_limit:?} seconds");
 
-    // Start the channel server
-    trace!("Preparing channel session");
-    let mut channel = session
-        .channel_open_session()
-        .await
-        .map_err(|e| TestError::Ssh(e.to_string()))?;
+    trace!("Starting the echo command");
+    let mut echo = EchoChannel::open(session, echo_cmd, Duration::from_secs_f64(timeout)).await?;
+    echo.round_trip(WARM_UP).await?;
 
-    // Start echo command in exec mode (no PTY line discipline/noise).
-    channel
-        .exec(false, echo_cmd)
-        .await
-        .map_err(|e| TestError::Ssh(e.to_string()))?;
-
-    // Prepare the echo test
     trace!("Testing echo latency");
-    let write_buffer = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    let mut pending_data = VecDeque::new();
     let mut latencies = Vec::new();
-    let deadline = time_limit.map(|limit| Instant::now() + Duration::from_secs_f64(limit));
     let progress_bar = ProgressBar::new(char_count as u64);
     progress_bar.set_style(get_progress_bar_style("Echo test"));
-
-    let mut discarded_mismatch = 0usize;
-    'echo_loop: for (n, &byte) in write_buffer.iter().cycle().enumerate().take(char_count) {
-        if let Some(deadline) = deadline
-            && Instant::now() >= deadline
-        {
-            break;
+    let measurement = async {
+        for char in ECHO_CHARS.chunks(1).cycle().take(char_count) {
+            latencies.push(echo.round_trip(char).await?.as_nanos());
+            progress_bar.inc(1);
         }
-        let start = Instant::now();
-
-        // Send one character
-        channel
-            .data(&[byte][..])
+        Ok::<_, TestError>(())
+    };
+    if let Some(limit) = time_limit {
+        // Running out of time is not an error: the echoes so far count.
+        tokio::time::timeout(Duration::from_secs_f64(limit), measurement)
             .await
-            .map_err(|e| TestError::Ssh(e.to_string()))?;
-
-        // Wait for echo back
-        loop {
-            if let Some(received_byte) = pending_data.pop_front() {
-                if received_byte == byte {
-                    break;
-                }
-                discarded_mismatch += 1;
-                if discarded_mismatch == 1 || discarded_mismatch.is_multiple_of(64) {
-                    trace!(
-                        "Discarding unexpected echo byte (expected {:?}, got {:?}, discarded={discarded_mismatch})",
-                        byte as char,
-                        received_byte as char
-                    );
-                }
-                continue;
-            }
-
-            let msg = if let Some(deadline) = deadline {
-                let now = Instant::now();
-                if now >= deadline {
-                    break 'echo_loop;
-                }
-                match tokio::time::timeout(deadline - now, channel.wait()).await {
-                    Ok(msg) => msg,
-                    Err(_) => break 'echo_loop,
-                }
-            } else {
-                channel.wait().await
-            };
-
-            if let Some(msg) = msg {
-                match msg {
-                    ChannelMsg::Data { data } => pending_data.extend(data),
-                    ChannelMsg::Eof | ChannelMsg::Close => return Err(TestError::ChannelClosed),
-                    ChannelMsg::ExitStatus { exit_status } => {
-                        return Err(TestError::Ssh(format!(
-                            "Echo command exited unexpectedly with status {exit_status}"
-                        )));
-                    }
-                    _ => {}
-                }
-            } else {
-                return Err(TestError::ChannelClosed);
-            }
-        }
-
-        let latency = start.elapsed().as_nanos();
-        latencies.push(latency);
-
-        progress_bar.set_position((n as u64) + 1);
+            .unwrap_or(Ok(()))?;
+    } else {
+        measurement.await?;
     }
     progress_bar.finish_and_clear();
 
@@ -394,4 +420,17 @@ pub async fn run_speed_test<H: client::Handler>(
         upload: upload_result,
         download: download_result,
     })
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::{end_of, WARM_UP};
+
+    #[test]
+    fn echoes_are_found_behind_shell_output() {
+        assert_eq!(end_of(b"a", b"a"), Some(1));
+        assert_eq!(end_of(b"Welcome!\nsshpingWarmUp", WARM_UP), Some(22));
+        assert_eq!(end_of(b"sshping", WARM_UP), None);
+        assert_eq!(end_of(b"", b"a"), None);
+    }
 }
