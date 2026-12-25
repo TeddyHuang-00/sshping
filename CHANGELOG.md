@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.6.0] - 2026-12-25
+
+### 🚀 Features
+
+- *(output)* [**breaking**] Show one line per test, with percentiles and a graph
+- *(output)* [**breaking**] Use numbers in the JSON output
+- *(progress)* Show what is going on from the start
+- *(echo)* [**breaking**] End the default echo test after 15 seconds
+- *(watch)* Follow the latency on the screen with --watch
+
+### 🚜 Refactor
+
+- *(summary)* Keep the results as numbers until they are printed
+- *(client)* Time each part of connecting
+
 ## [0.5.4] - 2026-12-25
 
 ### 🐛 Bug Fixes

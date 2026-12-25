@@ -2605,7 +2605,7 @@ dependencies = [
 
 [[package]]
 name = "sshping"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "bytesize",
  "clap",
