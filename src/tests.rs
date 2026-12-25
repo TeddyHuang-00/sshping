@@ -33,7 +33,6 @@ pub enum TestError {
         path: String,
         reason: String,
     },
-    SummaryCreation(String),
 }
 
 impl TestError {
@@ -82,7 +81,6 @@ impl fmt::Display for TestError {
                 path,
                 reason,
             } => write!(f, "Could not {action} {path}: {reason}"),
-            Self::SummaryCreation(msg) => write!(f, "Failed to summarize test result: {msg}"),
         }
     }
 }
@@ -217,14 +215,16 @@ fn end_of(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         .map(|start| start + needle.len())
 }
 
+/// Adds the time of each echo to `latencies`, which keeps the ones so far if
+/// the test ends early.
 pub async fn run_echo_test<H: client::Handler>(
     session: &client::Handle<H>,
     echo_cmd: &str,
     char_count: usize,
     time_limit: Option<f64>,
     timeout: f64,
-    formatter: &Formatter,
-) -> Result<EchoTestSummary, TestError> {
+    latencies: &mut Vec<u128>,
+) -> Result<(), TestError> {
     info!("Running echo latency test");
     debug!("Running echo test with command: {echo_cmd:?}");
     debug!("Number of characters to echo: {char_count:?}");
@@ -235,7 +235,6 @@ pub async fn run_echo_test<H: client::Handler>(
     echo.round_trip(WARM_UP).await?;
 
     trace!("Testing echo latency");
-    let mut latencies = Vec::new();
     let progress_bar = ProgressBar::new(char_count as u64);
     progress_bar.set_style(get_progress_bar_style("Echo test"));
     let measurement = async {
@@ -253,15 +252,20 @@ pub async fn run_echo_test<H: client::Handler>(
     } else {
         measurement.await?;
     }
-    progress_bar.finish_and_clear();
-
-    // Calculate latency statistics
     if latencies.is_empty() {
         return Err(TestError::EmptyEchoResult);
     }
-    latencies.sort();
-    let result = EchoTestSummary::from_latencies(&latencies, formatter)
-        .map_err(TestError::SummaryCreation)?;
+    Ok(())
+}
+
+/// Calculates the latency statistics, if there was any echo.
+pub fn summarize_echo_test(
+    mut latencies: Vec<u128>,
+    char_count: usize,
+    formatter: &Formatter,
+) -> Option<EchoTestSummary> {
+    latencies.sort_unstable();
+    let result = EchoTestSummary::from_latencies(&latencies, formatter)?;
     if result.char_sent < 20 {
         warn!("Insufficient data points for accurate latency measurement");
     }
@@ -304,7 +308,7 @@ pub async fn run_echo_test<H: client::Handler>(
             formatter.format_duration(p10_latency)
         );
     }
-    Ok(result)
+    Some(result)
 }
 
 async fn open_sftp<H: client::Handler>(
@@ -341,59 +345,69 @@ async fn open_sftp<H: client::Handler>(
     }
 }
 
+/// What the speed test has moved so far.
+#[derive(Default)]
+pub struct Transfers {
+    upload: Option<Transfer>,
+    download: Option<Transfer>,
+}
+
+/// Keeps `transfers` up to date, also with how far one got if the test ends
+/// early.
 pub async fn run_speed_test<H: client::Handler>(
     session: &client::Handle<H>,
     size: u64,
     chunk_size: u64,
     remote_file: &Path,
     timeout: f64,
-    formatter: &Formatter,
-) -> Result<SpeedTestSummary, TestError> {
+    transfers: &mut Transfers,
+) -> Result<(), TestError> {
     info!("Running speed test");
-    debug!(
-        "Running speed test with file size: {}",
-        formatter.format_size(size)
-    );
+    debug!("Running speed test with file size: {size} bytes");
     debug!("Remote file path: {remote_file:?}");
 
     let remote_path = remote_file.to_str().ok_or(TestError::InvalidRemotePath)?;
     let sftp = open_sftp(session, timeout).await?;
 
     info!("Running upload speed test");
-    let mut uploaded = Transfer::default();
     let progress_bar = ProgressBar::new(size);
     progress_bar.set_style(get_progress_bar_style("Upload test"));
     transfer::upload(&sftp, remote_path, size, chunk_size, |so_far| {
-        uploaded = so_far;
+        transfers.upload = Some(so_far);
         progress_bar.set_position(so_far.bytes);
     })
     .await
     .map_err(|e| TestError::transfer("upload to", remote_path, &e))?;
     progress_bar.finish_and_clear();
-    let upload = SpeedTestResult::new(uploaded.bytes, uploaded.elapsed, formatter);
-    info!(
-        "Sent {}, Time Elapsed: {}, Average Speed: {}",
-        upload.size, upload.time, upload.speed
-    );
 
     info!("Running download speed test");
-    let mut downloaded = Transfer::default();
     let progress_bar = ProgressBar::new(size);
     progress_bar.set_style(get_progress_bar_style("Download test"));
     transfer::download(&sftp, remote_path, size, chunk_size, |so_far| {
-        downloaded = so_far;
+        transfers.download = Some(so_far);
         progress_bar.set_position(so_far.bytes);
     })
     .await
-    .map_err(|e| TestError::transfer("download", remote_path, &e))?;
-    progress_bar.finish_and_clear();
-    let download = SpeedTestResult::new(downloaded.bytes, downloaded.elapsed, formatter);
-    info!(
-        "Received {}, Time Elapsed: {}, Average Speed: {}",
-        download.size, download.time, download.speed
-    );
+    .map_err(|e| TestError::transfer("download", remote_path, &e))
+}
 
-    Ok(SpeedTestSummary { upload, download })
+/// Calculates the speeds, if anything was moved.
+pub fn summarize_speed_test(
+    transfers: &Transfers,
+    formatter: &Formatter,
+) -> Option<SpeedTestSummary> {
+    let result =
+        |transfer: Transfer| SpeedTestResult::new(transfer.bytes, transfer.elapsed, formatter);
+    let summary = SpeedTestSummary {
+        upload: transfers.upload.map(result),
+        download: transfers.download.map(result),
+    };
+    for (action, result) in [("Sent", &summary.upload), ("Received", &summary.download)] {
+        if let Some(SpeedTestResult { size, time, speed }) = result {
+            info!("{action} {size}, Time Elapsed: {time}, Average Speed: {speed}");
+        }
+    }
+    (summary.upload.is_some() || summary.download.is_some()).then_some(summary)
 }
 
 #[cfg(test)]

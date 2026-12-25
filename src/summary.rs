@@ -16,10 +16,11 @@ pub struct EchoTestSummary {
 }
 
 impl EchoTestSummary {
-    pub fn from_latencies(latencies: &[u128], formatter: &Formatter) -> Result<Self, String> {
+    /// Expects `latencies` in ascending order.
+    pub fn from_latencies(latencies: &[u128], formatter: &Formatter) -> Option<Self> {
         let char_sent = latencies.len();
         if char_sent == 0 {
-            return Err("Unable to get any echos in given time".to_string());
+            return None;
         }
         let avg_latency = latencies.iter().sum::<u128>() / (char_sent as u128);
         let std_latency = formatter.format_duration(Duration::from_nanos(
@@ -45,7 +46,7 @@ impl EchoTestSummary {
             .expect("latencies validated as non-empty above");
         let min_latency = formatter.format_duration(Duration::from_nanos(min as u64));
         let max_latency = formatter.format_duration(Duration::from_nanos(max as u64));
-        Ok(Self {
+        Some(Self {
             char_sent,
             avg_latency,
             std_latency,
@@ -89,16 +90,20 @@ impl SpeedTestResult {
 
 #[derive(Deserialize, Serialize)]
 pub struct SpeedTestSummary {
-    pub upload: SpeedTestResult,
-    pub download: SpeedTestResult,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upload: Option<SpeedTestResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub download: Option<SpeedTestResult>,
 }
 
 impl SpeedTestSummary {
     pub fn to_formatted_frame(&self) -> Vec<Record> {
-        vec![
-            Record::new("Speed", "Upload", self.upload.speed.clone()),
-            Record::new("Speed", "Download", self.download.speed.clone()),
-        ]
+        [("Upload", &self.upload), ("Download", &self.download)]
+            .into_iter()
+            .filter_map(|(metric, result)| {
+                Some(Record::new("Speed", metric, result.as_ref()?.speed.clone()))
+            })
+            .collect()
     }
 }
 
@@ -133,7 +138,7 @@ mod tests {
     fn echo_summary_rejects_empty_latencies() {
         let formatter = Formatter::new(false, Some(','));
         let result = EchoTestSummary::from_latencies(&[], &formatter);
-        assert!(result.is_err());
+        assert!(result.is_none());
     }
 
     #[test]
