@@ -6,7 +6,7 @@ mod summary;
 mod tests;
 mod util;
 
-use std::{io::Read, process::ExitCode, time::Instant};
+use std::{env, io::Read, process::ExitCode, time::Instant};
 
 use clap::{CommandFactory, Parser};
 use clap_complete::CompleteEnv;
@@ -30,7 +30,7 @@ async fn main() -> ExitCode {
 
     let mut opts = Options::parse();
 
-    // Initialize logging
+    // Initialize logging, on stderr so that stdout only carries the results
     SimpleLogger::new()
         .with_level(LevelFilter::Off)
         .with_module_level(
@@ -44,6 +44,7 @@ async fn main() -> ExitCode {
             },
         )
         .without_timestamps()
+        .with_colors(env::var_os("NO_COLOR").is_none_or(|value| value.is_empty()))
         .init()
         .unwrap_or_else(|e| eprintln!("Failed to initialize logger: {e}"));
 
