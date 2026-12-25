@@ -5,8 +5,8 @@ use std::{
     time::Duration,
 };
 
-use log::debug;
-use russh::client;
+use log::{debug, error};
+use russh::client::{self, DisconnectReason};
 use russh_config::{parse, Config};
 
 use crate::{auth::authenticate_all, cli::Options};
@@ -23,6 +23,19 @@ impl client::Handler for SshHandler {
         _server_public_key_or_cert: &russh::keys::PublicKeyOrCertificate,
     ) -> std::result::Result<bool, Self::Error> {
         Ok(true)
+    }
+
+    async fn disconnected(
+        &mut self,
+        reason: DisconnectReason<Self::Error>,
+    ) -> std::result::Result<(), Self::Error> {
+        match reason {
+            DisconnectReason::ReceivedDisconnect(info) => {
+                error!("The server closed the connection: {}", info.message);
+                Ok(())
+            }
+            DisconnectReason::Error(e) => Err(e),
+        }
     }
 }
 
@@ -82,17 +95,9 @@ impl Endpoint {
             self.auth.user_source.as_str(),
             self.auth.identity_source.as_str()
         );
-        authenticate_all(
-            &mut session,
-            &self.auth.user,
-            &self.host,
-            password,
-            self.auth.identity.as_deref(),
-            timeout,
-            self.auth.use_agent,
-        )
-        .await
-        .map_err(|e| ClientError::Auth(e.to_string()))?;
+        authenticate_all(&mut session, self, password, timeout)
+            .await
+            .map_err(|e| ClientError::Auth(e.to_string()))?;
         Ok(session)
     }
 }
