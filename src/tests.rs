@@ -20,6 +20,7 @@ pub enum TestError {
     Ssh(String),
     ChannelClosed,
     InvalidRemotePath,
+    NoAnswer(Duration),
     NoEcho(Duration),
     EchoCommandExited {
         status: u32,
@@ -58,6 +59,11 @@ impl fmt::Display for TestError {
             Self::Ssh(msg) => write!(f, "{msg}"),
             Self::ChannelClosed => write!(f, "Channel closed unexpectedly"),
             Self::InvalidRemotePath => write!(f, "Invalid remote file path"),
+            Self::NoAnswer(timeout) => write!(
+                f,
+                "No answer from the server within {} seconds",
+                timeout.as_secs_f64()
+            ),
             Self::NoEcho(timeout) => write!(
                 f,
                 "No echo came back within {} seconds",
@@ -115,6 +121,16 @@ const WARM_UP: &[u8] = b"sshpingWarmUp";
 /// How much of a failing command's error output to keep, in bytes.
 const MAX_STDERR: usize = 1024;
 
+async fn open_channel<H: client::Handler>(
+    session: &client::Handle<H>,
+    limit: Duration,
+) -> Result<Channel<client::Msg>, TestError> {
+    tokio::time::timeout(limit, session.channel_open_session())
+        .await
+        .map_err(|_| TestError::NoAnswer(limit))?
+        .map_err(|e| TestError::Ssh(e.to_string()))
+}
+
 /// A remote command that sends back everything it is sent.
 struct EchoChannel {
     channel: Channel<client::Msg>,
@@ -130,10 +146,7 @@ impl EchoChannel {
         command: &str,
         timeout: Duration,
     ) -> Result<Self, TestError> {
-        let channel = session
-            .channel_open_session()
-            .await
-            .map_err(|e| TestError::Ssh(e.to_string()))?;
+        let channel = open_channel(session, timeout).await?;
         // Use exec mode (no PTY line discipline/noise).
         channel
             .exec(false, command)
@@ -149,14 +162,19 @@ impl EchoChannel {
 
     /// Sends `bytes` and returns how long they took to come back.
     async fn round_trip(&mut self, bytes: &[u8]) -> Result<Duration, TestError> {
+        let limit = self.timeout;
         let start = Instant::now();
-        self.channel
-            .data(bytes)
+        let echo = async {
+            // This waits as well, for the server to allow the data.
+            self.channel
+                .data(bytes)
+                .await
+                .map_err(|e| TestError::Ssh(e.to_string()))?;
+            self.wait_for(bytes).await
+        };
+        tokio::time::timeout(limit, echo)
             .await
-            .map_err(|e| TestError::Ssh(e.to_string()))?;
-        tokio::time::timeout(self.timeout, self.wait_for(bytes))
-            .await
-            .map_err(|_| TestError::NoEcho(self.timeout))??;
+            .map_err(|_| TestError::NoEcho(limit))??;
         Ok(start.elapsed())
     }
 
@@ -294,26 +312,30 @@ async fn open_sftp<H: client::Handler>(
     timeout: f64,
 ) -> Result<RawSftpSession, TestError> {
     trace!("Establishing SFTP channel");
-    let mut channel = session
-        .channel_open_session()
-        .await
-        .map_err(|e| TestError::Ssh(e.to_string()))?;
+    let limit = Duration::from_secs_f64(timeout);
+    let mut channel = open_channel(session, limit).await?;
     channel
         .request_subsystem(true, "sftp")
         .await
         .map_err(|e| TestError::Ssh(e.to_string()))?;
-    loop {
-        match channel.wait().await {
-            Some(ChannelMsg::Success) => break,
-            Some(ChannelMsg::Failure | ChannelMsg::Close) | None => return Err(TestError::NoSftp),
-            Some(_) => {}
+    let reply = async {
+        loop {
+            match channel.wait().await {
+                Some(ChannelMsg::Success) => return Ok(()),
+                Some(ChannelMsg::Failure) => return Err(TestError::NoSftp),
+                Some(ChannelMsg::Close) | None => return Err(TestError::ChannelClosed),
+                Some(_) => {}
+            }
         }
-    }
+    };
+    tokio::time::timeout(limit, reply)
+        .await
+        .map_err(|_| TestError::NoAnswer(limit))??;
     let sftp = RawSftpSession::new(channel.into_stream());
     sftp.set_timeout(timeout.ceil() as u64);
     match sftp.init().await {
         Ok(_) => Ok(sftp),
-        Err(error @ sftp::Error::Timeout) => Err(TestError::Ssh(error.to_string())),
+        Err(sftp::Error::Timeout) => Err(TestError::NoAnswer(limit)),
         // The request was granted, but the program behind it is missing.
         Err(_) => Err(TestError::NoSftp),
     }

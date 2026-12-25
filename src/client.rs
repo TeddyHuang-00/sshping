@@ -473,14 +473,18 @@ async fn connect_via(transport: Transport<'_>, timeout: f64) -> Result<client::H
             .await
         }
         Transport::Jump(upstream, endpoint) => {
-            let channel = upstream
-                .channel_open_direct_tcpip(
-                    endpoint.host.clone(),
-                    endpoint.port as u32,
-                    "127.0.0.1",
-                    0,
-                )
+            let tunnel = upstream.channel_open_direct_tcpip(
+                endpoint.host.clone(),
+                endpoint.port as u32,
+                "127.0.0.1",
+                0,
+            );
+            let channel = tokio::time::timeout(Duration::from_secs_f64(timeout), tunnel)
                 .await
+                .map_err(|_| ClientError::Timeout {
+                    context: "opening a tunnel to",
+                    host: endpoint.host.clone(),
+                })?
                 .map_err(|e| ClientError::Connect {
                     host: endpoint.host.clone(),
                     source: format!("Failed to open direct-tcpip channel: {e}"),
