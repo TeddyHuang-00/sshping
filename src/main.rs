@@ -2,6 +2,7 @@ mod auth;
 mod cli;
 mod client;
 mod completer;
+mod interrupt;
 mod summary;
 mod tests;
 mod transfer;
@@ -14,6 +15,7 @@ use clap::{CommandFactory, Parser};
 use clap_complete::CompleteEnv;
 use cli::{Options, Test};
 use client::{build_connection_plan, connect_plan};
+use interrupt::Interrupt;
 use log::{debug, error, trace, LevelFilter};
 use simple_logger::SimpleLogger;
 use summary::Record;
@@ -84,19 +86,22 @@ async fn main() -> ExitCode {
     };
     let ssh_connect_time = connect_start.elapsed() - prompter.waited;
 
-    // Running tests, whose results so far still count if one fails
+    // Running tests, whose results so far still count if one fails or is
+    // stopped
+    let mut interrupt = Interrupt::listen();
     let mut exit_code = ExitCode::SUCCESS;
     let mut latencies = Vec::new();
     if opts.run_tests != Test::Speed
-        && let Err(e) = run_echo_test(
-            &session,
-            &opts.echo_cmd,
-            opts.char_count,
-            opts.echo_timeout,
-            opts.ssh_timeout,
-            &mut latencies,
-        )
-        .await
+        && let Some(Err(e)) = interrupt
+            .or(run_echo_test(
+                &session,
+                &opts.echo_cmd,
+                opts.char_count,
+                opts.echo_timeout,
+                opts.ssh_timeout,
+                &mut latencies,
+            ))
+            .await
     {
         error!("Failed to finish echo test: {e}");
         exit_code = ExitCode::FAILURE;
@@ -105,18 +110,22 @@ async fn main() -> ExitCode {
     let disconnected = exit_code == ExitCode::FAILURE && session.is_closed();
     if opts.run_tests != Test::Echo
         && !disconnected
-        && let Err(e) = run_speed_test(
-            &session,
-            opts.size,
-            opts.chunk_size,
-            &opts.remote_file,
-            opts.ssh_timeout,
-            &mut transfers,
-        )
-        .await
+        && let Some(Err(e)) = interrupt
+            .or(run_speed_test(
+                &session,
+                opts.size,
+                opts.chunk_size,
+                &opts.remote_file,
+                opts.ssh_timeout,
+                &mut transfers,
+            ))
+            .await
     {
         error!("Failed to finish speed test: {e}");
         exit_code = ExitCode::FAILURE;
+    }
+    if interrupt.happened() {
+        exit_code = ExitCode::from(interrupt::EXIT_STATUS);
     }
     let echo_test_result = summarize_echo_test(latencies, opts.char_count, &formatter);
     let speed_test_result = summarize_speed_test(&transfers, &formatter);
