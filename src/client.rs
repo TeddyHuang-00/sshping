@@ -696,15 +696,14 @@ const RECEIVE_WINDOW: u32 = 4 * 1024 * 1024;
 const LOGIN_GRACE: Duration = Duration::from_secs(120);
 
 fn client_config(timeout: f64) -> Arc<client::Config> {
-    Arc::new(client::Config {
-        // Only a backstop: the login and the tests limit each of their steps to
-        // the timeout themselves, except for the time spent typing.
-        inactivity_timeout: Some(Duration::from_secs_f64(timeout).max(LOGIN_GRACE)),
-        // Keeps a connection alive that waits, like a paused --watch.
-        keepalive_interval: Some(LOGIN_GRACE / 4),
-        window_size: RECEIVE_WINDOW,
-        ..Default::default()
-    })
+    let mut config = client::Config::default();
+    // Only a backstop: the login and the tests limit each of their steps to
+    // the timeout themselves, except for the time spent typing.
+    config.inactivity_timeout = Some(Duration::from_secs_f64(timeout).max(LOGIN_GRACE));
+    // Keeps a connection alive that waits, like a paused --watch.
+    config.keepalive_interval = Some(LOGIN_GRACE / 4);
+    config.window_size = RECEIVE_WINDOW;
+    Arc::new(config)
 }
 
 #[cfg(test)]
