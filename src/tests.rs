@@ -95,7 +95,7 @@ pub async fn run_echo_test<H: client::Handler>(
     trace!("Testing echo latency");
     let write_buffer = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
     let mut pending_data = VecDeque::new();
-    let mut latencies = Vec::with_capacity(char_count);
+    let mut latencies = Vec::new();
     let deadline = time_limit.map(|limit| Instant::now() + Duration::from_secs_f64(limit));
     let progress_bar = ProgressBar::new(char_count as u64);
     progress_bar.set_style(get_progress_bar_style("Echo test"));

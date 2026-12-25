@@ -146,6 +146,8 @@ pub struct Options {
         long,
         value_name = "SECONDS",
         default_value_t = 10.0,
+        value_parser = parse_seconds,
+        allow_negative_numbers = true,
         value_hint = ValueHint::Other
     )]
     pub ssh_timeout: f64,
@@ -168,7 +170,14 @@ pub struct Options {
     pub run_tests: Test,
 
     /// Number of characters to echo
-    #[arg(short, long, value_name = "COUNT", default_value_t = 1000, value_hint = ValueHint::Other)]
+    #[arg(
+        short,
+        long,
+        value_name = "COUNT",
+        default_value_t = 1000,
+        value_parser = parse_count,
+        value_hint = ValueHint::Other
+    )]
     pub char_count: usize,
 
     /// Use CMD for echo command
@@ -188,7 +197,14 @@ pub struct Options {
     /// Time limit for echo test in seconds
     ///
     /// Early termination of the echo test if exceeding this time limit
-    #[arg(short = 't', long, value_name = "SECONDS", value_hint = ValueHint::Other)]
+    #[arg(
+        short = 't',
+        long,
+        value_name = "SECONDS",
+        value_parser = parse_seconds,
+        allow_negative_numbers = true,
+        value_hint = ValueHint::Other
+    )]
     pub echo_timeout: Option<f64>,
 
     /// File SIZE for speed test
@@ -345,9 +361,31 @@ fn parse_local_path(s: &str) -> Result<PathBuf, String> {
 }
 
 fn parse_file_size(s: &str) -> Result<u64, String> {
-    s.parse::<ByteSize>()
-        .map(|size| size.0)
-        .map_err(|e| format!("Invalid file size '{s}': {e}"))
+    match s.parse::<ByteSize>() {
+        Ok(ByteSize(0)) => Err("must be at least 1 byte".to_string()),
+        Ok(ByteSize(size)) => Ok(size),
+        Err(e) => Err(format!("Invalid file size '{s}': {e}")),
+    }
+}
+
+fn parse_count(s: &str) -> Result<usize, String> {
+    match s.parse() {
+        Ok(0) => Err("must be at least 1".to_string()),
+        Ok(count) => Ok(count),
+        Err(_) => Err("not a whole number".to_string()),
+    }
+}
+
+/// Longest time limit accepted, about 11 days. Anything up to this is safe to
+/// turn into a `Duration` and to add to an `Instant`.
+const MAX_SECONDS: f64 = 1e6;
+
+fn parse_seconds(s: &str) -> Result<f64, String> {
+    match s.parse::<f64>() {
+        Ok(seconds) if seconds > 0.0 && seconds <= MAX_SECONDS => Ok(seconds),
+        Ok(_) => Err(format!("must be more than 0 and at most {MAX_SECONDS}")),
+        Err(_) => Err("not a number of seconds".to_string()),
+    }
 }
 
 fn parse_delimiter(s: &str) -> Result<Option<char>, String> {
@@ -372,7 +410,10 @@ const fn get_styles() -> Styles {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_delimiter, parse_file_size, parse_local_path, parse_target};
+    use super::{
+        parse_count, parse_delimiter, parse_file_size, parse_local_path, parse_seconds,
+        parse_target,
+    };
 
     #[test]
     fn parse_target_rejects_out_of_range_port() {
@@ -384,6 +425,26 @@ mod tests {
     fn parse_file_size_rejects_invalid_input() {
         let result = parse_file_size("not-a-size");
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn parse_file_size_rejects_zero() {
+        assert!(parse_file_size("0").is_err());
+        assert_eq!(parse_file_size("1.5KB"), Ok(1500));
+    }
+
+    #[test]
+    fn parse_count_rejects_zero() {
+        assert!(parse_count("0").is_err());
+        assert_eq!(parse_count("1"), Ok(1));
+    }
+
+    #[test]
+    fn parse_seconds_rejects_what_a_duration_cannot_hold() {
+        for seconds in ["0", "-1", "NaN", "inf", "1e19", "soon"] {
+            assert!(parse_seconds(seconds).is_err(), "{seconds}");
+        }
+        assert_eq!(parse_seconds("0.5"), Ok(0.5));
     }
 
     #[test]
