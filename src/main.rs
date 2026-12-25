@@ -150,9 +150,7 @@ async fn main() -> ExitCode {
                 .with(Alignment::center())
                 .with(Alignment::center_vertical())
                 .with(BorderCorrection::span());
-            // Clear the line before printing the table
-            print!("{:<80}\r", "");
-            println!("{}", table);
+            println!("{table}");
         }
         cli::Format::Json => {
             let mut json = serde_json::json!({
