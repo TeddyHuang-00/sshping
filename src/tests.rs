@@ -25,6 +25,7 @@ pub enum TestError {
     ChannelClosed,
     InvalidRemotePath,
     NoEcho(Duration),
+    EchoCommandExited { status: u32, stderr: String },
     EmptyEchoResult,
     EmptyRemoteFile,
     SummaryCreation(String),
@@ -41,6 +42,12 @@ impl fmt::Display for TestError {
                 "No echo came back within {} seconds",
                 timeout.as_secs_f64()
             ),
+            Self::EchoCommandExited { status, stderr } if stderr.is_empty() => {
+                write!(f, "Echo command exited with status {status}")
+            }
+            Self::EchoCommandExited { status, stderr } => {
+                write!(f, "Echo command exited with status {status}:\n{stderr}")
+            }
             Self::EmptyEchoResult => write!(f, "Unable to get any echos in given time"),
             Self::EmptyRemoteFile => write!(f, "Remote file is empty"),
             Self::SummaryCreation(msg) => write!(f, "Failed to summarize test result: {msg}"),
@@ -79,10 +86,15 @@ const ECHO_CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ
 /// that nothing the shell prints on the way is mistaken for it.
 const WARM_UP: &[u8] = b"sshpingWarmUp";
 
+/// How much of a failing command's error output to keep, in bytes.
+const MAX_STDERR: usize = 1024;
+
 /// A remote command that sends back everything it is sent.
 struct EchoChannel {
     channel: Channel<client::Msg>,
     received: Vec<u8>,
+    /// What the command printed on stderr, to explain why it exited.
+    stderr: Vec<u8>,
     timeout: Duration,
 }
 
@@ -104,6 +116,7 @@ impl EchoChannel {
         Ok(Self {
             channel,
             received: Vec::new(),
+            stderr: Vec::new(),
             timeout,
         })
     }
@@ -134,14 +147,18 @@ impl EchoChannel {
 
             match self.channel.wait().await {
                 Some(ChannelMsg::Data { data }) => self.received.extend_from_slice(&data),
+                Some(ChannelMsg::ExtendedData { data, .. }) => {
+                    self.stderr.extend_from_slice(&data);
+                    self.stderr.truncate(MAX_STDERR);
+                }
                 Some(ChannelMsg::ExitStatus { exit_status }) => {
-                    return Err(TestError::Ssh(format!(
-                        "Echo command exited unexpectedly with status {exit_status}"
-                    )));
+                    return Err(TestError::EchoCommandExited {
+                        status: exit_status,
+                        stderr: String::from_utf8_lossy(&self.stderr).trim().to_string(),
+                    });
                 }
-                Some(ChannelMsg::Eof | ChannelMsg::Close) | None => {
-                    return Err(TestError::ChannelClosed);
-                }
+                Some(ChannelMsg::Close) | None => return Err(TestError::ChannelClosed),
+                // Including Eof: the exit status is still to come.
                 Some(_) => {}
             }
         }
