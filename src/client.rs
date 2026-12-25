@@ -700,6 +700,8 @@ fn client_config(timeout: f64) -> Arc<client::Config> {
         // Only a backstop: the login and the tests limit each of their steps to
         // the timeout themselves, except for the time spent typing.
         inactivity_timeout: Some(Duration::from_secs_f64(timeout).max(LOGIN_GRACE)),
+        // Keeps a connection alive that waits, like a paused --watch.
+        keepalive_interval: Some(LOGIN_GRACE / 4),
         window_size: RECEIVE_WINDOW,
         ..Default::default()
     })

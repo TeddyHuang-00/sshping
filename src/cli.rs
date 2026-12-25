@@ -172,6 +172,14 @@ pub struct Options {
     )]
     pub run_tests: Test,
 
+    /// Follow the latency on the screen until you quit
+    ///
+    /// Shows a chart of the latency over time, and its distribution so far.
+    /// Press s for a speed test, p to pause, r to start over, and q to quit,
+    /// which prints the results as usual
+    #[arg(short, long, conflicts_with_all = ["run_tests", "char_count", "echo_timeout"])]
+    pub watch: bool,
+
     /// Number of characters to echo [default: 1000, or as many as fit in 15
     /// seconds]
     ///

@@ -23,6 +23,7 @@ indicatif = "0.18.6"
 log = "0.4.35"
 num-format = "0.4.4"
 rand = "0.10.5"
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 regex = "1.13.2"
 rpassword = "8.0.0"
 russh = "0.66.2"

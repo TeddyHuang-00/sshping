@@ -7,6 +7,7 @@ use std::{
 use log::{debug, info, trace};
 use russh::{client, Channel, ChannelMsg};
 use russh_sftp::client::{error as sftp, RawSftpSession};
+use tokio::sync::watch;
 
 use crate::{
     progress::{EchoProgress, Progress, TransferProgress},
@@ -92,7 +93,7 @@ impl From<String> for TestError {
 }
 
 /// The characters to echo, one at a time.
-const ECHO_CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+pub const ECHO_CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
 /// Echoed once before the test and not counted, because the first echo also
 /// waits for the remote shell and the echo command to start. A whole word, so
@@ -113,16 +114,18 @@ async fn open_channel<H: client::Handler>(
 }
 
 /// A remote command that sends back everything it is sent.
-struct EchoChannel {
+pub struct EchoChannel {
     channel: Channel<client::Msg>,
     received: Vec<u8>,
     /// What the command printed on stderr, to explain why it exited.
     stderr: Vec<u8>,
-    timeout: Duration,
+    /// How long to wait for an echo.
+    pub timeout: Duration,
 }
 
 impl EchoChannel {
-    async fn open<H: client::Handler>(
+    /// Starts `command` and waits until it echoes.
+    pub async fn open<H: client::Handler>(
         session: &client::Handle<H>,
         command: &str,
         timeout: Duration,
@@ -133,16 +136,18 @@ impl EchoChannel {
             .exec(false, command)
             .await
             .map_err(|e| TestError::Ssh(e.to_string()))?;
-        Ok(Self {
+        let mut echo = Self {
             channel,
             received: Vec::new(),
             stderr: Vec::new(),
             timeout,
-        })
+        };
+        echo.round_trip(WARM_UP).await?;
+        Ok(echo)
     }
 
     /// Sends `bytes` and returns how long they took to come back.
-    async fn round_trip(&mut self, bytes: &[u8]) -> Result<Duration, TestError> {
+    pub async fn round_trip(&mut self, bytes: &[u8]) -> Result<Duration, TestError> {
         let limit = self.timeout;
         let start = Instant::now();
         let echo = async {
@@ -219,7 +224,6 @@ pub async fn run_echo_test<H: client::Handler>(
 
     trace!("Starting the echo command");
     let mut echo = EchoChannel::open(session, echo_cmd, Duration::from_secs_f64(timeout)).await?;
-    echo.round_trip(WARM_UP).await?;
 
     trace!("Testing echo latency");
     let measurement = async {
@@ -279,7 +283,7 @@ async fn open_sftp<H: client::Handler>(
 }
 
 /// What the speed test has moved so far.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct Transfers {
     pub upload: Option<Transfer>,
     pub download: Option<Transfer>,
@@ -294,7 +298,7 @@ pub async fn run_speed_test<H: client::Handler>(
     remote_file: &Path,
     timeout: f64,
     progress: &Progress,
-    transfers: &mut Transfers,
+    transfers: &watch::Sender<Transfers>,
 ) -> Result<(), TestError> {
     info!("Running speed test");
     debug!("Running speed test with file size: {size} bytes");
@@ -306,7 +310,7 @@ pub async fn run_speed_test<H: client::Handler>(
     info!("Running upload speed test");
     let line = TransferProgress::new(progress, "upload", size);
     transfer::upload(&sftp, remote_path, size, chunk_size, |so_far| {
-        transfers.upload = Some(so_far);
+        transfers.send_modify(|transfers| transfers.upload = Some(so_far));
         line.update(so_far);
     })
     .await
@@ -316,7 +320,7 @@ pub async fn run_speed_test<H: client::Handler>(
     info!("Running download speed test");
     let line = TransferProgress::new(progress, "download", size);
     transfer::download(&sftp, remote_path, size, chunk_size, |so_far| {
-        transfers.download = Some(so_far);
+        transfers.send_modify(|transfers| transfers.download = Some(so_far));
         line.update(so_far);
     })
     .await

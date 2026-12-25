@@ -89,6 +89,7 @@ Options:
   -A, --agent [<AGENT>]          Use SSH agent for authentication [default: true] [possible values: true, false]
   -T, --ssh-timeout <SECONDS>    Time limit for ssh connection in seconds [default: 10]
   -r, --run-tests <TEST>         Run TEST [default: both] [possible values: echo, speed, both]
+  -w, --watch                    Follow the latency on the screen until you quit
   -c, --char-count <COUNT>       Number of characters to echo [default: 1000, or as many as fit in 15 seconds]
   -e, --echo-cmd <CMD>           Use CMD for echo command [default: cat]
   -t, --echo-timeout <SECONDS>   Time limit for echo test in seconds
@@ -130,6 +131,14 @@ devbox (alice@203.0.113.7:22)
 - Ctrl-C ends the tests early and prints the results so far.
 
 Use `-b` for another table style, such as `-b ascii` or `-b markdown`, and `--raw` for exact nanoseconds and bytes.
+
+Follow the latency until you quit, for example while you move around with a laptop or change something in the network:
+
+```sh
+sshping devbox --watch
+```
+
+It shows a chart of the last five minutes and the distribution of all echoes. Press `s` for a speed test, `p` to pause, `r` to start over, and `q` to quit, which prints the results as above. If the connection stalls, it says for how long, and goes on when it recovers.
 
 Output results in JSON format, where all numbers are exact and have their unit in the name:
 

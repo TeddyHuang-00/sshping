@@ -171,11 +171,7 @@ mod tests {
 
     use super::{bars, json, table};
     use crate::{
-        cli::TableStyle,
-        client::ConnectTime,
-        summary::{Latencies, Summary},
-        transfer::Transfer,
-        units::Style,
+        cli::TableStyle, client::ConnectTime, summary::Summary, transfer::Transfer, units::Style,
     };
 
     fn example() -> Summary {
@@ -190,7 +186,7 @@ mod tests {
                 key_exchange: ms(85),
                 auth: ms(130),
             },
-            latencies: Latencies::new(vec![ms(45), ms(46), ms(44), ms(90)]),
+            latencies: Some(vec![ms(45), ms(46), ms(44), ms(90)].into()),
             requested_echoes: 1000,
             upload: Some(Transfer {
                 bytes: 2_000_000,

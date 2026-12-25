@@ -11,6 +11,7 @@ mod tests;
 mod transfer;
 mod units;
 mod util;
+mod watch;
 
 use std::{env, io::Read, process::ExitCode};
 
@@ -88,6 +89,11 @@ async fn main() -> ExitCode {
         }
     };
 
+    if opts.watch && !watch::has_terminal() {
+        error!("--watch needs a terminal");
+        return ExitCode::FAILURE;
+    }
+
     trace!("Options: {:?}", opts);
     debug!("User: {}", opts.target.user);
     debug!("Host: {}", opts.target.host);
@@ -120,7 +126,25 @@ async fn main() -> ExitCode {
     let mut interrupt = Interrupt::listen();
     let mut exit_code = ExitCode::SUCCESS;
     let mut latencies = Vec::new();
+    let mut requested_echoes = opts.echo_count();
+    let transfers = tokio::sync::watch::Sender::new(Transfers::default());
+    let host = display_host(&requested_host, &plan.target);
+    if opts.watch {
+        progress.clear();
+        progress.hold_messages();
+        let mut state = watch::State::new(&host, opts.size);
+        let result = interrupt.or(watch::run(&session, &opts, &mut state)).await;
+        progress.release_messages();
+        if let Some(Err(e)) = result {
+            error!("Stopped watching: {e}");
+            exit_code = ExitCode::FAILURE;
+        }
+        requested_echoes = state.latencies.count();
+        latencies = state.latencies.samples().to_vec();
+        transfers.send_replace(state.transfers);
+    }
     if opts.run_tests != Test::Speed
+        && !opts.watch
         && let Some(Err(e)) = interrupt
             .or(run_echo_test(
                 &session,
@@ -136,9 +160,9 @@ async fn main() -> ExitCode {
         error!("Failed to finish echo test: {e}");
         exit_code = ExitCode::FAILURE;
     }
-    let mut transfers = Transfers::default();
     let disconnected = exit_code == ExitCode::FAILURE && session.is_closed();
     if opts.run_tests != Test::Echo
+        && !opts.watch
         && !disconnected
         && let Some(Err(e)) = interrupt
             .or(run_speed_test(
@@ -148,7 +172,7 @@ async fn main() -> ExitCode {
                 &opts.remote_file,
                 opts.ssh_timeout,
                 &progress,
-                &mut transfers,
+                &transfers,
             ))
             .await
     {
@@ -164,12 +188,12 @@ async fn main() -> ExitCode {
         warn!("Insufficient data points for accurate latency measurement");
     }
     let summary = Summary {
-        host: display_host(&requested_host, &plan.target),
+        host,
         connect: connection.time,
-        latencies: Latencies::new(latencies),
-        requested_echoes: opts.echo_count(),
-        upload: transfers.upload,
-        download: transfers.download,
+        latencies: (!latencies.is_empty()).then(|| Latencies::from(latencies)),
+        requested_echoes,
+        upload: transfers.borrow().upload,
+        download: transfers.borrow().download,
         requested_bytes: opts.size,
     };
 

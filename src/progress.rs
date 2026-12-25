@@ -6,7 +6,7 @@ use std::{
 };
 
 use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
-use log::{Log, Metadata, Record};
+use log::{log, Level, Log, Metadata, Record};
 
 use crate::{report::bars, summary::Latencies, transfer::Transfer, units::Style};
 
@@ -25,9 +25,23 @@ const TRANSFER_LINE: &str = "{spinner:.green} {prefix:8} {msg}  {bar:20.cyan/blu
 pub struct Progress {
     all: MultiProgress,
     lines: Arc<Mutex<Vec<ProgressBar>>>,
+    held: Arc<Mutex<Option<Vec<Message>>>>,
+}
+
+/// A log message that has to wait.
+struct Message {
+    level: Level,
+    target: String,
+    text: String,
 }
 
 impl Progress {
+    pub fn hidden() -> Self {
+        let progress = Self::default();
+        progress.clear();
+        progress
+    }
+
     /// Adds a line for a step that starts now.
     pub fn step(&self, name: &'static str) -> ProgressBar {
         self.line(name, LINE)
@@ -56,7 +70,7 @@ impl Progress {
     }
 
     fn lines(&self) -> MutexGuard<'_, Vec<ProgressBar>> {
-        self.lines.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.lines)
     }
 
     /// Steps back over the "^C" that Unix terminals show for Ctrl-C. The cursor
@@ -76,6 +90,24 @@ impl Progress {
         self.all.set_draw_target(ProgressDrawTarget::hidden());
     }
 
+    /// Keeps log messages back while something else has the screen.
+    pub fn hold_messages(&self) {
+        *lock(&self.held) = Some(Vec::new());
+    }
+
+    /// Prints what was held back.
+    pub fn release_messages(&self) {
+        let messages = lock(&self.held).take();
+        for Message {
+            level,
+            target,
+            text,
+        } in messages.into_iter().flatten()
+        {
+            log!(target: &target, level, "{text}");
+        }
+    }
+
     /// Keeps the messages of `logger` and the lines from getting mixed up.
     pub fn wrap(&self, logger: impl Log + 'static) -> Box<dyn Log> {
         Box::new(Logger {
@@ -83,6 +115,10 @@ impl Progress {
             logger,
         })
     }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 struct Logger<L> {
@@ -96,7 +132,16 @@ impl<L: Log> Log for Logger<L> {
     }
 
     fn log(&self, record: &Record) {
-        if self.enabled(record.metadata()) {
+        if !self.enabled(record.metadata()) {
+            return;
+        }
+        if let Some(held) = lock(&self.progress.held).as_mut() {
+            held.push(Message {
+                level: record.level(),
+                target: record.target().to_string(),
+                text: record.args().to_string(),
+            });
+        } else {
             self.progress.all.suspend(|| self.logger.log(record));
         }
     }
@@ -130,15 +175,16 @@ impl EchoProgress {
 
     pub fn update(&mut self, samples: &[Duration]) {
         let start = *self.start.get_or_insert_with(Instant::now);
-        if self.line.is_hidden() || self.drawn.is_some_and(|drawn| drawn.elapsed() < REFRESH) {
+        if samples.is_empty()
+            || self.line.is_hidden()
+            || self.drawn.is_some_and(|drawn| drawn.elapsed() < REFRESH)
+        {
             return;
         }
         self.drawn = Some(Instant::now());
 
         let recent = &samples[samples.len().saturating_sub(RECENT)..];
-        let Some(latencies) = Latencies::new(recent.to_vec()) else {
-            return;
-        };
+        let latencies = Latencies::from(recent.to_vec());
         let elapsed = start.elapsed();
         let missing = self.requested.saturating_sub(samples.len());
         let left = Duration::try_from_secs_f64(
@@ -158,11 +204,9 @@ impl EchoProgress {
     }
 
     pub fn finish(&self, samples: &[Duration]) {
-        finish(
-            &self.line,
-            Latencies::new(samples.to_vec())
-                .map(|latencies| Style::Fitting.time(latencies.median())),
-        );
+        let latencies = Latencies::from(samples.to_vec());
+        let median = (!latencies.is_empty()).then(|| Style::Fitting.time(latencies.median()));
+        finish(&self.line, median);
     }
 }
 
