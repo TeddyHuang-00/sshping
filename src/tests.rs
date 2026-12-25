@@ -6,16 +6,12 @@ use std::{
 
 use indicatif::{ProgressBar, ProgressState, ProgressStyle};
 use log::{debug, info, log_enabled, trace, warn, Level};
-use rand::{
-    distr::{Distribution, Uniform},
-    rng,
-};
 use russh::{client, Channel, ChannelMsg};
-use russh_sftp::client::SftpSession;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use russh_sftp::client::RawSftpSession;
 
 use crate::{
     summary::{EchoTestSummary, SpeedTestResult, SpeedTestSummary},
+    transfer::{self, Transfer},
     util::Formatter,
 };
 
@@ -27,7 +23,6 @@ pub enum TestError {
     NoEcho(Duration),
     EchoCommandExited { status: u32, stderr: String },
     EmptyEchoResult,
-    EmptyRemoteFile,
     SummaryCreation(String),
 }
 
@@ -49,7 +44,6 @@ impl fmt::Display for TestError {
                 write!(f, "Echo command exited with status {status}:\n{stderr}")
             }
             Self::EmptyEchoResult => write!(f, "Unable to get any echos in given time"),
-            Self::EmptyRemoteFile => write!(f, "Remote file is empty"),
             Self::SummaryCreation(msg) => write!(f, "Failed to summarize test result: {msg}"),
         }
     }
@@ -263,16 +257,10 @@ pub async fn run_echo_test<H: client::Handler>(
     Ok(result)
 }
 
-async fn run_upload_test<H: client::Handler>(
+async fn open_sftp<H: client::Handler>(
     session: &client::Handle<H>,
-    size: u64,
-    chunk_size: u64,
-    remote_file: &Path,
-    formatter: &Formatter,
-) -> Result<SpeedTestResult, TestError> {
-    info!("Running upload speed test");
-
-    // Establish SFTP channel
+    timeout: f64,
+) -> Result<RawSftpSession, TestError> {
     trace!("Establishing SFTP channel");
     let channel = session
         .channel_open_session()
@@ -282,139 +270,12 @@ async fn run_upload_test<H: client::Handler>(
         .request_subsystem(true, "sftp")
         .await
         .map_err(|e| TestError::Ssh(e.to_string()))?;
-    let sftp = SftpSession::new(channel.into_stream())
+    let sftp = RawSftpSession::new(channel.into_stream());
+    sftp.set_timeout(timeout.ceil() as u64);
+    sftp.init()
         .await
         .map_err(|e| TestError::Ssh(e.to_string()))?;
-
-    // Generate random data to upload in streaming chunks
-    trace!("Generating random data in chunks");
-    let dist = Uniform::try_from(0..128_u8).unwrap();
-
-    // Open remote file for writing
-    let remote_path = remote_file.to_str().ok_or(TestError::InvalidRemotePath)?;
-    let mut file = sftp
-        .create(remote_path)
-        .await
-        .map_err(|e| TestError::Ssh(e.to_string()))?;
-
-    // Preparing logging variables
-    let mut total_bytes_sent = 0;
-    let mut transfer_time = Duration::ZERO;
-    let progress_bar = ProgressBar::new(size);
-    progress_bar.set_style(get_progress_bar_style("Upload test"));
-
-    // Starting uploading file
-    trace!("Sending file in chunks");
-    while total_bytes_sent < size {
-        let to_send = chunk_size.min(size - total_bytes_sent) as usize;
-        let chunk: Vec<u8> = dist
-            .sample_iter(rng())
-            .take(to_send)
-            .map(|v| (v & 0x3f) + 32)
-            .collect();
-        let start = Instant::now();
-        file.write_all(&chunk)
-            .await
-            .map_err(|e| TestError::Ssh(e.to_string()))?;
-        transfer_time += start.elapsed();
-        total_bytes_sent += chunk.len() as u64;
-        progress_bar.set_position(total_bytes_sent);
-    }
-    progress_bar.finish_and_clear();
-
-    // Close the file
-    file.shutdown()
-        .await
-        .map_err(|e| TestError::Ssh(e.to_string()))?;
-
-    let result = SpeedTestResult::new(total_bytes_sent, transfer_time, formatter);
-    info!(
-        "Sent {}, Time Elapsed: {}, Average Speed: {}",
-        result.size, result.time, result.speed
-    );
-
-    Ok(result)
-}
-
-async fn run_download_test<H: client::Handler>(
-    session: &client::Handle<H>,
-    chunk_size: u64,
-    remote_file: &Path,
-    formatter: &Formatter,
-) -> Result<SpeedTestResult, TestError> {
-    info!("Running download speed test");
-
-    // Establish SFTP channel
-    trace!("Establishing SFTP channel");
-    let channel = session
-        .channel_open_session()
-        .await
-        .map_err(|e| TestError::Ssh(e.to_string()))?;
-    channel
-        .request_subsystem(true, "sftp")
-        .await
-        .map_err(|e| TestError::Ssh(e.to_string()))?;
-    let sftp = SftpSession::new(channel.into_stream())
-        .await
-        .map_err(|e| TestError::Ssh(e.to_string()))?;
-
-    // Get file size
-    let remote_path = remote_file.to_str().ok_or(TestError::InvalidRemotePath)?;
-    let metadata = sftp
-        .metadata(remote_path)
-        .await
-        .map_err(|e| TestError::Ssh(e.to_string()))?;
-    let size = metadata.len();
-
-    if size == 0 {
-        return Err(TestError::EmptyRemoteFile);
-    }
-
-    // Open remote file for reading
-    let mut file = sftp
-        .open(remote_path)
-        .await
-        .map_err(|e| TestError::Ssh(e.to_string()))?;
-
-    // Prepare buffer for downloading
-    trace!("Preparing buffer for downloading");
-    let mut buffer = vec![0; chunk_size as usize];
-    // Preparing logging variables
-    let mut total_bytes_recv = 0;
-    let mut transfer_time = Duration::ZERO;
-    let progress_bar = ProgressBar::new(size);
-    progress_bar.set_style(get_progress_bar_style("Download test"));
-
-    // Starting downloading file
-    trace!("Receiving file in chunks");
-    while size - total_bytes_recv > chunk_size {
-        let start = Instant::now();
-        file.read_exact(&mut buffer)
-            .await
-            .map_err(|e| TestError::Ssh(e.to_string()))?;
-        transfer_time += start.elapsed();
-        total_bytes_recv += chunk_size;
-        progress_bar.set_position(total_bytes_recv);
-    }
-    if size - total_bytes_recv > 0 {
-        let mut remaining = vec![0; (size - total_bytes_recv) as usize];
-        let start = Instant::now();
-        file.read_exact(&mut remaining)
-            .await
-            .map_err(|e| TestError::Ssh(e.to_string()))?;
-        transfer_time += start.elapsed();
-        total_bytes_recv += remaining.len() as u64;
-        progress_bar.set_position(total_bytes_recv);
-    }
-    progress_bar.finish_and_clear();
-
-    let result = SpeedTestResult::new(total_bytes_recv, transfer_time, formatter);
-    info!(
-        "Received {}, Time Elapsed: {}, Average Speed: {}",
-        result.size, result.time, result.speed
-    );
-
-    Ok(result)
+    Ok(sftp)
 }
 
 pub async fn run_speed_test<H: client::Handler>(
@@ -422,6 +283,7 @@ pub async fn run_speed_test<H: client::Handler>(
     size: u64,
     chunk_size: u64,
     remote_file: &Path,
+    timeout: f64,
     formatter: &Formatter,
 ) -> Result<SpeedTestSummary, TestError> {
     info!("Running speed test");
@@ -431,12 +293,44 @@ pub async fn run_speed_test<H: client::Handler>(
     );
     debug!("Remote file path: {remote_file:?}");
 
-    let upload_result = run_upload_test(session, size, chunk_size, remote_file, formatter).await?;
-    let download_result = run_download_test(session, chunk_size, remote_file, formatter).await?;
-    Ok(SpeedTestSummary {
-        upload: upload_result,
-        download: download_result,
+    let remote_path = remote_file.to_str().ok_or(TestError::InvalidRemotePath)?;
+    let sftp = open_sftp(session, timeout).await?;
+
+    info!("Running upload speed test");
+    let mut uploaded = Transfer::default();
+    let progress_bar = ProgressBar::new(size);
+    progress_bar.set_style(get_progress_bar_style("Upload test"));
+    transfer::upload(&sftp, remote_path, size, chunk_size, |so_far| {
+        uploaded = so_far;
+        progress_bar.set_position(so_far.bytes);
     })
+    .await
+    .map_err(|e| TestError::Ssh(e.to_string()))?;
+    progress_bar.finish_and_clear();
+    let upload = SpeedTestResult::new(uploaded.bytes, uploaded.elapsed, formatter);
+    info!(
+        "Sent {}, Time Elapsed: {}, Average Speed: {}",
+        upload.size, upload.time, upload.speed
+    );
+
+    info!("Running download speed test");
+    let mut downloaded = Transfer::default();
+    let progress_bar = ProgressBar::new(size);
+    progress_bar.set_style(get_progress_bar_style("Download test"));
+    transfer::download(&sftp, remote_path, size, chunk_size, |so_far| {
+        downloaded = so_far;
+        progress_bar.set_position(so_far.bytes);
+    })
+    .await
+    .map_err(|e| TestError::Ssh(e.to_string()))?;
+    progress_bar.finish_and_clear();
+    let download = SpeedTestResult::new(downloaded.bytes, downloaded.elapsed, formatter);
+    info!(
+        "Received {}, Time Elapsed: {}, Average Speed: {}",
+        download.size, download.time, download.speed
+    );
+
+    Ok(SpeedTestSummary { upload, download })
 }
 
 #[cfg(test)]

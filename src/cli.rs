@@ -226,14 +226,14 @@ pub struct Options {
 
     /// Chunk SIZE for splitting file in speed test
     ///
-    /// Use a smaller value for better progress updates
-    /// and a larger value for better throughput
+    /// Each request carries one chunk. Larger values are cut to 32KiB, the
+    /// most that every SFTP server takes, and smaller ones cost throughput
     ///
     /// Examples of possible value: 1.5K(B), 3Mi(B), 0.1Ki(B), 500(B)
     #[arg(
         short = 'u',
         long,
-        default_value = "1.0MB",
+        default_value = "32KiB",
         value_parser = parse_file_size,
         value_hint = ValueHint::Other
     )]

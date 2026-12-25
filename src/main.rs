@@ -4,6 +4,7 @@ mod client;
 mod completer;
 mod summary;
 mod tests;
+mod transfer;
 mod util;
 
 use std::{env, io::Read, process::ExitCode, time::Instant};
@@ -101,6 +102,7 @@ async fn main() -> ExitCode {
             opts.size,
             opts.chunk_size,
             &opts.remote_file,
+            opts.ssh_timeout,
             &formatter,
         )
         .await
