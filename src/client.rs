@@ -273,7 +273,8 @@ pub struct ConnectTime {
     pub total: Duration,
     /// Everything up to the last jump host being ready.
     pub jump_hosts: Option<Duration>,
-    /// Reaching the port of the target: over TCP, a proxy command, or a tunnel.
+    /// How the port of the target was reached: tcp, proxy, or tunnel.
+    pub route: &'static str,
     pub transport: Duration,
     pub key_exchange: Duration,
     pub auth: Duration,
@@ -323,6 +324,7 @@ async fn connect_hop(
     prompter: &mut Prompter,
 ) -> Result<Connection> {
     let limit = Duration::from_secs_f64(timeout);
+    let route = transport.name();
     let start = Instant::now();
     let stream = tokio::time::timeout(limit, transport.reach(endpoint))
         .await
@@ -347,6 +349,7 @@ async fn connect_hop(
         time: ConnectTime {
             total,
             jump_hosts: None,
+            route,
             transport: reached,
             key_exchange: exchanged - reached,
             auth: total - exchanged,
@@ -515,6 +518,14 @@ trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
 
 impl Transport<'_> {
+    const fn name(&self) -> &'static str {
+        match self {
+            Self::Direct => "tcp",
+            Self::ProxyCommand(_) => "proxy",
+            Self::Jump(_) => "tunnel",
+        }
+    }
+
     async fn reach(self, endpoint: &Endpoint) -> Result<Box<dyn Stream>> {
         Ok(match self {
             Self::Direct => Box::new(

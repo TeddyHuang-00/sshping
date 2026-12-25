@@ -254,7 +254,7 @@ pub struct Options {
     )]
     pub remote_file: PathBuf,
 
-    /// Table style for output
+    /// Table style for output [default: rounded, or ascii with --legacy]
     ///
     /// See https://github.com/zhiburt/tabled?tab=readme-ov-file#styles
     /// for examples
@@ -263,16 +263,15 @@ pub struct Options {
         long,
         value_enum,
         value_name = "STYLE",
-        default_value_t = TableStyle::ASCII,
         value_hint = ValueHint::Other
     )]
-    pub table_style: TableStyle,
+    pub table_style: Option<TableStyle>,
 
     /// Specify delimiters to use (or None for not using) in big numbers
     ///
     /// Used to separate digits in big numbers for better readability
     ///
-    /// This option is only used in non- human readable mode
+    /// This option only matters for exact numbers, see --raw
     ///
     /// Examples of possible value: ",", " ", "_", None
     // The full path keeps clap from reading this Option as "may be left out".
@@ -285,13 +284,22 @@ pub struct Options {
     )]
     pub delimiter: std::option::Option<char>,
 
-    /// Use human-friendly units
-    ///
-    /// Big numbers will be formatted in human-friendly units
+    /// Show exact numbers of nanoseconds and bytes in the table
+    #[arg(long, conflicts_with = "human_readable")]
+    pub raw: bool,
+
+    /// Use human-friendly units, which is the default except with --legacy
     ///
     /// Examples: 1.5 MB/s, 1s 259ms
     #[arg(short = 'H', long)]
     pub human_readable: bool,
+
+    /// Print the results as sshping 0.5 did
+    ///
+    /// For scripts that rely on the table or the JSON output of that version.
+    /// Defaults to exact numbers and an ascii table, as it did
+    #[arg(long)]
+    pub legacy: bool,
 
     /// Wait for keyboard input before exiting
     #[arg(short, long)]

@@ -155,7 +155,7 @@ pub fn log_details(summary: &Summary, formatter: &Formatter) {
     let connect = summary.connect;
     for (part, time) in [
         ("jump hosts", connect.jump_hosts),
-        ("reaching the host", Some(connect.transport)),
+        (connect.route, Some(connect.transport)),
         ("key exchange", Some(connect.key_exchange)),
         ("authentication", Some(connect.auth)),
     ] {

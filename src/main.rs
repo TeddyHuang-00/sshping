@@ -4,9 +4,11 @@ mod client;
 mod completer;
 mod interrupt;
 mod legacy;
+mod report;
 mod summary;
 mod tests;
 mod transfer;
+mod units;
 mod util;
 
 use std::{env, io::Read, process::ExitCode};
@@ -14,14 +16,25 @@ use std::{env, io::Read, process::ExitCode};
 use auth::Prompter;
 use clap::{CommandFactory, Parser};
 use clap_complete::CompleteEnv;
-use cli::{Options, Test};
-use client::{build_connection_plan, connect_plan};
+use cli::{Options, TableStyle, Test};
+use client::{build_connection_plan, connect_plan, Endpoint};
 use interrupt::Interrupt;
 use log::{debug, error, trace, warn, LevelFilter};
 use simple_logger::SimpleLogger;
 use summary::{Latencies, Summary};
 use tests::{run_echo_test, run_speed_test, Transfers};
 use util::Formatter;
+
+/// E.g. "devbox (alice@203.0.113.7:22)", or without a name in the ssh config
+/// just the part in the brackets.
+fn display_host(requested: &str, target: &Endpoint) -> String {
+    let login = format!("{}@{}:{}", target.auth.user, target.host, target.port);
+    if requested == target.host {
+        login
+    } else {
+        format!("{requested} ({login})")
+    }
+}
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -50,7 +63,18 @@ async fn main() -> ExitCode {
         .unwrap_or_else(|e| eprintln!("Failed to initialize logger: {e}"));
 
     // Get the formatter for output
-    let formatter = Formatter::new(opts.human_readable, opts.delimiter);
+    let formatter = Formatter::new(
+        opts.human_readable || !(opts.raw || opts.legacy),
+        opts.delimiter,
+    );
+    let units = if opts.raw {
+        units::Style::Raw {
+            delimiter: opts.delimiter,
+        }
+    } else {
+        units::Style::Fitting
+    };
+    let requested_host = opts.target.host.clone();
 
     let plan = match build_connection_plan(&mut opts) {
         Ok(plan) => plan,
@@ -127,17 +151,25 @@ async fn main() -> ExitCode {
         warn!("Insufficient data points for accurate latency measurement");
     }
     let summary = Summary {
+        host: display_host(&requested_host, &plan.target),
         connect: connection.time,
         latencies: Latencies::new(latencies),
+        requested_echoes: opts.char_count,
         upload: transfers.upload,
         download: transfers.download,
+        requested_bytes: opts.size,
     };
 
     // Output results
     legacy::log_details(&summary, &formatter);
     match opts.format {
+        cli::Format::Table if opts.legacy => {
+            let style = opts.table_style.unwrap_or(TableStyle::ASCII);
+            println!("{}", legacy::table(&summary, &formatter, &style));
+        }
         cli::Format::Table => {
-            println!("{}", legacy::table(&summary, &formatter, &opts.table_style));
+            let style = opts.table_style.unwrap_or(TableStyle::Rounded);
+            println!("{}", report::table(&summary, units, &style));
         }
         cli::Format::Json => match legacy::json(&summary, &formatter) {
             Ok(json) => println!("{json}"),

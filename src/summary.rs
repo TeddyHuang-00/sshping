@@ -5,21 +5,32 @@ use std::time::Duration;
 use crate::{client::ConnectTime, transfer::Transfer};
 
 pub struct Summary {
+    /// The host as it was asked for, and where that leads.
+    pub host: String,
     pub connect: ConnectTime,
     pub latencies: Option<Latencies>,
+    pub requested_echoes: usize,
     pub upload: Option<Transfer>,
     pub download: Option<Transfer>,
+    pub requested_bytes: u64,
 }
 
 /// The time of each echo. There is at least one.
 pub struct Latencies {
+    samples: Vec<Duration>,
     sorted: Vec<Duration>,
 }
 
 impl Latencies {
-    pub fn new(mut samples: Vec<Duration>) -> Option<Self> {
-        samples.sort_unstable();
-        (!samples.is_empty()).then_some(Self { sorted: samples })
+    pub fn new(samples: Vec<Duration>) -> Option<Self> {
+        let mut sorted = samples.clone();
+        sorted.sort_unstable();
+        (!samples.is_empty()).then_some(Self { samples, sorted })
+    }
+
+    /// In the order they were measured.
+    pub fn samples(&self) -> &[Duration] {
+        &self.samples
     }
 
     pub const fn count(&self) -> usize {
@@ -57,6 +68,16 @@ impl Latencies {
         }
     }
 
+    /// How much an echo differs from the one before it, on average.
+    pub fn jitter(&self) -> Duration {
+        let steps = self.samples.windows(2);
+        let count = steps.len().max(1) as u32;
+        steps
+            .map(|pair| pair[0].abs_diff(pair[1]))
+            .sum::<Duration>()
+            / count
+    }
+
     /// The latency that `percent` of the echoes did not exceed.
     pub fn percentile(&self, percent: usize) -> Duration {
         let rank = (self.count() * percent).div_ceil(100);
@@ -87,6 +108,16 @@ mod tests {
         assert_eq!(latencies.mean(), Duration::from_millis(5));
         assert_eq!(latencies.std_dev(), Duration::from_millis(2));
         assert_eq!(latencies.median(), Duration::from_micros(4500));
+    }
+
+    #[test]
+    fn jitter_follows_the_order() {
+        assert_eq!(
+            latencies([1, 1, 5, 5]).jitter(),
+            Duration::from_micros(1333) + Duration::from_nanos(333)
+        );
+        assert_eq!(latencies([1, 5, 1, 5]).jitter(), Duration::from_millis(4));
+        assert_eq!(latencies([3]).jitter(), Duration::ZERO);
     }
 
     #[test]

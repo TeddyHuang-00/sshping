@@ -95,9 +95,11 @@ Options:
   -s, --size <SIZE>              File SIZE for speed test [default: 8.0MB]
   -u, --chunk-size <CHUNK_SIZE>  Chunk SIZE for splitting file in speed test [default: 32KiB]
   -z, --remote-file <FILE>       Remote FILE path for speed tests [default: /tmp/sshping-test.tmp]
-  -b, --table-style <STYLE>      Table style for output [default: ascii] [possible values: empty, blank, ascii, psql, markdown, modern, sharp, extended, dots, rst, rounded, ascii-rounded, modern-rounded]
+  -b, --table-style <STYLE>      Table style for output [default: rounded, or ascii with --legacy] [possible values: empty, blank, ascii, psql, markdown, modern, sharp, extended, dots, rst, rounded, ascii-rounded, modern-rounded]
   -d, --delimiter <DELIMITER>    Specify delimiters to use (or None for not using) in big numbers [default: ,]
-  -H, --human-readable           Use human-friendly units
+      --raw                      Show exact numbers of nanoseconds and bytes in the table
+  -H, --human-readable           Use human-friendly units, which is the default except with --legacy
+      --legacy                   Print the results as sshping 0.5 did
   -k, --key-wait                 Wait for keyboard input before exiting
   -v, --verbose...               Show verbose output, use multiple for more noise
   -h, --help                     Print help (see more with '--help')
@@ -106,55 +108,28 @@ Options:
 
 ## Examples
 
-Ping a host from ssh config with human-readable output and modern table style with rounded corners:
+Ping a host from the ssh config:
 
 ```sh
-$ sshping OverLAN -H -b modern-rounded
-╭─────────┬───────────────┬─────────────╮
-│  Test   │    Metric     │   Result    │
-├─────────┼───────────────┼─────────────┤
-│   SSH   │ Connect time  │ 49ms 775us  │
-├─────────┼───────────────┼─────────────┤
-│         │    Average    │ 177us 731ns │
-│         ├───────────────┼─────────────┤
-│         │ Std deviation │ 59us 706ns  │
-│         ├───────────────┼─────────────┤
-│ Latency │    Median     │ 203us 263ns │
-│         ├───────────────┼─────────────┤
-│         │    Minimum    │ 11us 387ns  │
-│         ├───────────────┼─────────────┤
-│         │    Maximum    │ 270us 20ns  │
-├─────────┼───────────────┼─────────────┤
-│         │    Upload     │  153 MB/s   │
-│  Speed  ├───────────────┼─────────────┤
-│         │   Download    │  89.2 MB/s  │
-╰─────────┴───────────────┴─────────────╯
+$ sshping devbox
+devbox (alice@203.0.113.7:22)
+╭──────────┬───────────┬──────────────────────────────────────────╮
+│ Test     │    Result │ Details                                  │
+├──────────┼───────────┼──────────────────────────────────────────┤
+│ Connect  │    262 ms │ tcp 40.2 · key exchange 76.1 · login 146 │
+│ Latency  │   45.1 ms │ median · p95 48.7 · p99 55.5 · max 134   │
+│          │           │ ██▃▃▃▃▃▃▃▃▇▃▃▄▄▃█▃▃▃█▃▃▃█▄▃▄▃▃▄▃▅▄▄▆▄    │
+│          │           │ jitter 3.10 · 1000 echoes                │
+│ Upload   │ 12.8 MB/s │ 8.00 MB in 625 ms                        │
+│ Download │ 15.7 MB/s │ 8.00 MB in 510 ms                        │
+╰──────────┴───────────┴──────────────────────────────────────────╯
 ```
 
-Ping a certain host with username and port, using `_` as delimiter and a specific identity file:
+- **Latency** is the median time for a character to come back. 95% of the echoes took no longer than p95, and 99% no longer than p99, in the same unit as the median. The jitter is how much one echo differs from the next on average.
+- The bars show the run from start to end, each with the slowest echo of its part.
+- Ctrl-C ends the tests early and prints the results so far.
 
-```sh
-$ sshping user@host:7890 -i ~/.ssh/id_rsa -d _
-+---------+---------------+-----------------+
-|  Test   |    Metric     |     Result      |
-+---------+---------------+-----------------+
-|   SSH   | Connect time  |  49_725_720ns   |
-+---------+---------------+-----------------+
-|         |    Average    |    10_268ns     |
-|         +---------------+-----------------+
-|         | Std deviation |     3_055ns     |
-|         +---------------+-----------------+
-| Latency |    Median     |     9_773ns     |
-|         +---------------+-----------------+
-|         |    Minimum    |     8_075ns     |
-|         +---------------+-----------------+
-|         |    Maximum    |    40_603ns     |
-+---------+---------------+-----------------+
-|         |    Upload     | 127_897_360 B/s |
-|  Speed  +---------------+-----------------+
-|         |   Download    | 94_500_777 B/s  |
-+---------+---------------+-----------------+
-```
+Use `-b` for another table style, such as `-b ascii` or `-b markdown`, and `--raw` for exact nanoseconds and bytes.
 
 Output results in JSON format:
 
@@ -201,6 +176,15 @@ Currently, there are a few things that can be added but haven't been yet. If you
 - [ ] Code optimization
 
 ## FAQ
+
+### My script reads the output of version 0.5
+
+Version 0.6 changed both the table and the JSON output. `--legacy` brings the old ones back, including their defaults:
+
+```sh
+sshping user@host --legacy
+sshping user@host --legacy -H -o json
+```
 
 ### How to use public-private key pair for authentication?
 
