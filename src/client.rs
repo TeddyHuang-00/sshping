@@ -621,9 +621,14 @@ fn parse_ssh_config(
     parse(&contents, host)
 }
 
+/// How much the server may send ahead. russh only tops this up once half of it
+/// is used, so it takes twice OpenSSH's 2 MiB to keep as much under way.
+const RECEIVE_WINDOW: u32 = 4 * 1024 * 1024;
+
 fn client_config(timeout: f64) -> Arc<client::Config> {
     Arc::new(client::Config {
         inactivity_timeout: Some(Duration::from_secs_f64(timeout)),
+        window_size: RECEIVE_WINDOW,
         ..Default::default()
     })
 }
