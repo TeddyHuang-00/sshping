@@ -14,6 +14,9 @@ use whoami::username;
 
 use crate::completer::complete_host;
 
+/// The user's ssh config. It may be missing, unlike a file named with --config.
+const DEFAULT_CONFIG: &str = "~/.ssh/config";
+
 #[allow(clippy::upper_case_acronyms)]
 #[derive(Clone, Debug, Eq, PartialEq, ValueEnum)]
 pub enum TableStyle {
@@ -83,8 +86,8 @@ pub struct Options {
         short = 'f',
         long,
         value_name = "FILE",
-        default_value = "~/.ssh/config",
-        value_parser = parse_local_path,
+        default_value = DEFAULT_CONFIG,
+        value_parser = parse_config_path,
         value_hint = ValueHint::FilePath
     )]
     pub config: Option<PathBuf>,
@@ -360,6 +363,14 @@ fn parse_local_path(s: &str) -> Result<PathBuf, String> {
     }
 }
 
+fn parse_config_path(s: &str) -> Result<PathBuf, String> {
+    let path = parse_local_path(s)?;
+    if s != DEFAULT_CONFIG && !path.exists() {
+        return Err("no such file".to_string());
+    }
+    Ok(path)
+}
+
 fn parse_file_size(s: &str) -> Result<u64, String> {
     match s.parse::<ByteSize>() {
         Ok(ByteSize(0)) => Err("must be at least 1 byte".to_string()),
@@ -411,14 +422,21 @@ const fn get_styles() -> Styles {
 #[cfg(test)]
 mod tests {
     use super::{
-        parse_count, parse_delimiter, parse_file_size, parse_local_path, parse_seconds,
-        parse_target,
+        parse_config_path, parse_count, parse_delimiter, parse_file_size, parse_local_path,
+        parse_seconds, parse_target,
     };
 
     #[test]
     fn parse_target_rejects_out_of_range_port() {
         let result = parse_target("user@localhost:70000");
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn parse_config_path_only_excuses_the_default() {
+        assert!(parse_config_path("/tmp/sshping-path-does-not-exist").is_err());
+        // Whether or not it exists where the tests run.
+        assert!(parse_config_path(super::DEFAULT_CONFIG).is_ok());
     }
 
     #[test]
