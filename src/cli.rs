@@ -256,8 +256,15 @@ pub struct Options {
     /// This option is only used in non- human readable mode
     ///
     /// Examples of possible value: ",", " ", "_", None
-    #[arg(short, long, default_value = ",", value_hint = ValueHint::Other)]
-    pub delimiter: Option<char>,
+    // The full path keeps clap from reading this Option as "may be left out".
+    #[arg(
+        short,
+        long,
+        default_value = ",",
+        value_parser = parse_delimiter,
+        value_hint = ValueHint::Other
+    )]
+    pub delimiter: std::option::Option<char>,
 
     /// Use human-friendly units
     ///
@@ -343,6 +350,15 @@ fn parse_file_size(s: &str) -> Result<u64, String> {
         .map_err(|e| format!("Invalid file size '{s}': {e}"))
 }
 
+fn parse_delimiter(s: &str) -> Result<Option<char>, String> {
+    if s.is_empty() || s.eq_ignore_ascii_case("none") {
+        return Ok(None);
+    }
+    s.parse()
+        .map(Some)
+        .map_err(|_| "must be a single character, or None".to_string())
+}
+
 const fn get_styles() -> Styles {
     Styles::styled()
         .header(AnsiColor::Green.on_default().bold())
@@ -356,7 +372,7 @@ const fn get_styles() -> Styles {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_file_size, parse_local_path, parse_target};
+    use super::{parse_delimiter, parse_file_size, parse_local_path, parse_target};
 
     #[test]
     fn parse_target_rejects_out_of_range_port() {
@@ -368,6 +384,15 @@ mod tests {
     fn parse_file_size_rejects_invalid_input() {
         let result = parse_file_size("not-a-size");
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn parse_delimiter_accepts_one_character_or_none() {
+        assert_eq!(parse_delimiter("_"), Ok(Some('_')));
+        assert_eq!(parse_delimiter("None"), Ok(None));
+        assert_eq!(parse_delimiter("none"), Ok(None));
+        assert_eq!(parse_delimiter(""), Ok(None));
+        assert!(parse_delimiter("ab").is_err());
     }
 
     #[test]
