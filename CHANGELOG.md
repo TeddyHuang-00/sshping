@@ -2,6 +2,37 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.5.4] - 2026-12-25
+
+### 🐛 Bug Fixes
+
+- *(log)* Write log messages to stderr
+- *(output)* Stop padding the first line of the table
+- *(cli)* Accept None as the delimiter
+- *(cli)* Reject sizes, counts, and time limits that can't work
+- *(cli)* Report a --config file that doesn't exist
+- *(echo)* Leave the remote shell's start-up out of the latency
+- *(echo)* Say why the echo command failed
+- *(speed)* Pace the transfer to the link and count confirmed bytes
+- *(client)* Let downloads keep 2 MiB under way
+- *(speed)* Name the file in errors, and say when there is no SFTP
+- Give up on a server that stops answering
+- *(client)* Keep the connection while a passphrase is typed
+- *(client)* Honour --agent false for jump hosts
+- *(auth)* Say why each way to log in failed
+- *(auth)* Don't wait for RSA details unless the key is RSA
+- *(auth)* Leave the typing out of the connect time
+- Keep what was measured when a test fails
+- Print the results so far on Ctrl-C
+- *(output)* Prompt for --key-wait on stderr
+- *(progress)* Count echoes in echoes and bytes in decimal units
+- *(client)* Use the ProxyCommand of a host with a HostName
+
+### ⚙️ Miscellaneous Tasks
+
+- Revert temporary file
+- Test what goes to stdout and what Ctrl-C prints
+
 ## [0.5.3] - 2026-12-06
 
 ### 🐛 Bug Fixes
