@@ -190,7 +190,7 @@ async fn main() -> ExitCode {
 
     // Waiting for key input before exiting
     if opts.key_wait {
-        println!("Press enter to exit...");
+        eprintln!("Press enter to exit...");
         let mut buf = [0u8; 1];
         if let Err(e) = std::io::stdin().read(&mut buf) {
             error!("Failed to read keyboard input: {e}");
