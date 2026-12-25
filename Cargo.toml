@@ -26,7 +26,7 @@ rand = "0.10.5"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 regex = "1.13.2"
 rpassword = "8.0.0"
-russh = "0.66.2"
+russh = "0.67.1"
 russh-config = "0.67.0"
 russh-sftp = "4.0.0"
 serde = { version = "1.0.230", features = ["derive"] }
