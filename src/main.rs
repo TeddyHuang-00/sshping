@@ -9,6 +9,7 @@ mod util;
 
 use std::{env, io::Read, process::ExitCode, time::Instant};
 
+use auth::Prompter;
 use clap::{CommandFactory, Parser};
 use clap_complete::CompleteEnv;
 use cli::{Options, Test};
@@ -65,15 +66,23 @@ async fn main() -> ExitCode {
     debug!("Host: {}", opts.target.host);
     debug!("Port: {}", opts.target.port);
 
+    let mut prompter = Prompter::default();
     let connect_start = Instant::now();
-    let session = match connect_plan(&plan, opts.ssh_timeout, opts.password.as_deref()).await {
+    let session = match connect_plan(
+        &plan,
+        opts.ssh_timeout,
+        opts.password.as_deref(),
+        &mut prompter,
+    )
+    .await
+    {
         Ok(session) => session,
         Err(e) => {
             error!("Failed to connect/authenticate: {e}");
             return ExitCode::FAILURE;
         }
     };
-    let ssh_connect_time = connect_start.elapsed();
+    let ssh_connect_time = connect_start.elapsed() - prompter.waited;
 
     // Running tests
     let echo_test_result = if opts.run_tests == Test::Echo || opts.run_tests == Test::Both {

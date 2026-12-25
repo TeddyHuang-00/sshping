@@ -5,7 +5,7 @@ use std::{
     iter,
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use log::{debug, info, warn};
@@ -127,20 +127,34 @@ async fn answer<E: fmt::Display>(
     }
 }
 
-/// Asks the user a question without showing the answer. There is no answer if
-/// nobody is at a terminal, or if it was left empty.
-fn ask(question: &str) -> Option<String> {
-    if !io::stdin().is_terminal() {
-        return None;
+/// Asks for passphrases and passwords.
+#[derive(Debug, Default)]
+pub struct Prompter {
+    /// How long the answers took, which says nothing about the connection.
+    pub waited: Duration,
+}
+
+impl Prompter {
+    /// Asks a question without showing the answer. There is no answer if nobody
+    /// is at a terminal, or if it was left empty.
+    fn ask(&mut self, question: &str) -> Option<String> {
+        if !io::stdin().is_terminal() {
+            return None;
+        }
+        let start = Instant::now();
+        eprint!("{question}");
+        let answer = rpassword::read_password();
+        self.waited += start.elapsed();
+        answer.ok().filter(|answer| !answer.is_empty())
     }
-    eprint!("{question}");
-    rpassword::read_password()
-        .ok()
-        .filter(|answer| !answer.is_empty())
 }
 
 /// Reads a private key, asking for its passphrase if there is no `password`.
-fn load_key(path: &Path, password: Option<&str>) -> Result<PrivateKey, Failure> {
+fn load_key(
+    path: &Path,
+    password: Option<&str>,
+    prompter: &mut Prompter,
+) -> Result<PrivateKey, Failure> {
     let content = std::fs::read_to_string(path).map_err(Failure::other)?;
     match decode_secret_key(&content, password) {
         Ok(key) => Ok(key),
@@ -148,7 +162,8 @@ fn load_key(path: &Path, password: Option<&str>) -> Result<PrivateKey, Failure> 
         Err(keys::Error::CouldNotReadKey) => Err(Failure::other("not a private key")),
         Err(e) if password.is_some() => Err(Failure::wrong_passphrase(e)),
         Err(e) => {
-            let passphrase = ask(&format!("Enter passphrase for key '{}': ", path.display()))
+            let passphrase = prompter
+                .ask(&format!("Enter passphrase for key '{}': ", path.display()))
                 .ok_or_else(|| Failure::other(e))?;
             decode_secret_key(&content, Some(&passphrase)).map_err(Failure::wrong_passphrase)
         }
@@ -174,8 +189,9 @@ async fn authenticate_publickey<H: client::Handler>(
     identity: &Path,
     password: Option<&str>,
     timeout: f64,
+    prompter: &mut Prompter,
 ) -> Result<(), Failure> {
-    let key = load_key(identity, password)?;
+    let key = load_key(identity, password, prompter)?;
     let hash = signature_hash(session, iter::once(key.algorithm())).await?;
     let key = PrivateKeyWithHashAlg::new(Arc::new(key), hash);
     answer(timeout, session.authenticate_publickey(user, key)).await?;
@@ -270,6 +286,7 @@ pub async fn authenticate_all<H: client::Handler>(
     endpoint: &Endpoint,
     password: Option<&str>,
     timeout: f64,
+    prompter: &mut Prompter,
 ) -> Result<(), AuthError> {
     let user = endpoint.auth.user.as_str();
     let mut failures = AuthError {
@@ -299,7 +316,7 @@ pub async fn authenticate_all<H: client::Handler>(
         if session.is_closed() {
             return Err(failures);
         }
-        match authenticate_publickey(session, user, &identity, password, timeout).await {
+        match authenticate_publickey(session, user, &identity, password, timeout, prompter).await {
             Ok(()) => return Ok(()),
             Err(failure) => failures.add(identity.display().to_string(), failure),
         }
@@ -311,7 +328,7 @@ pub async fn authenticate_all<H: client::Handler>(
                 .accepted()
                 .is_some_and(|accepted| !accepted.contains(&MethodKind::Password));
         (!futile)
-            .then(|| ask(&format!("Password for {user}@{}: ", endpoint.host)))
+            .then(|| prompter.ask(&format!("Password for {user}@{}: ", endpoint.host)))
             .flatten()
     });
     if let Some(password) = password

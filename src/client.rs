@@ -9,7 +9,10 @@ use log::{debug, error};
 use russh::client::{self, DisconnectReason};
 use russh_config::{parse, Config};
 
-use crate::{auth::authenticate_all, cli::Options};
+use crate::{
+    auth::{authenticate_all, Prompter},
+    cli::Options,
+};
 
 type Result<T> = std::result::Result<T, ClientError>;
 
@@ -86,6 +89,7 @@ impl Endpoint {
         mut session: client::Handle<SshHandler>,
         password: Option<&str>,
         timeout: f64,
+        prompter: &mut Prompter,
     ) -> Result<client::Handle<SshHandler>> {
         debug!(
             "Credentials for {}@{}:{} => user source: {}, identity source: {}",
@@ -95,7 +99,7 @@ impl Endpoint {
             self.auth.user_source.as_str(),
             self.auth.identity_source.as_str()
         );
-        authenticate_all(&mut session, self, password, timeout)
+        authenticate_all(&mut session, self, password, timeout, prompter)
             .await
             .map_err(|e| ClientError::Auth(e.to_string()))?;
         Ok(session)
@@ -257,16 +261,21 @@ pub async fn connect_plan(
     plan: &ConnectionPlan,
     timeout: f64,
     password: Option<&str>,
+    prompter: &mut Prompter,
 ) -> Result<client::Handle<SshHandler>> {
     match &plan.route {
         Route::Direct => {
             let session = connect_via(Transport::Direct(&plan.target), timeout).await?;
-            plan.target.authenticate(session, password, timeout).await
+            plan.target
+                .authenticate(session, password, timeout, prompter)
+                .await
         }
         Route::ProxyCommand(ssh_config) => {
             let session =
                 connect_via(Transport::ProxyCommand(ssh_config, &plan.target), timeout).await?;
-            plan.target.authenticate(session, password, timeout).await
+            plan.target
+                .authenticate(session, password, timeout, prompter)
+                .await
         }
         Route::ProxyJump(hops) => {
             let mut iter = hops.iter();
@@ -278,18 +287,21 @@ pub async fn connect_plan(
                     connect_via(Transport::Direct(first), timeout).await?,
                     password,
                     timeout,
+                    prompter,
                 )
                 .await?;
 
             for hop in iter {
                 let session = connect_via(Transport::Jump(&mut upstream, hop), timeout).await?;
-                upstream = hop.authenticate(session, password, timeout).await?;
+                upstream = hop
+                    .authenticate(session, password, timeout, prompter)
+                    .await?;
             }
 
             let target_session =
                 connect_via(Transport::Jump(&mut upstream, &plan.target), timeout).await?;
             plan.target
-                .authenticate(target_session, password, timeout)
+                .authenticate(target_session, password, timeout, prompter)
                 .await
         }
     }
