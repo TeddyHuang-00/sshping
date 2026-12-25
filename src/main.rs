@@ -4,6 +4,7 @@ mod client;
 mod completer;
 mod interrupt;
 mod legacy;
+mod progress;
 mod report;
 mod summary;
 mod tests;
@@ -20,6 +21,7 @@ use cli::{Options, TableStyle, Test};
 use client::{build_connection_plan, connect_plan, Endpoint};
 use interrupt::Interrupt;
 use log::{debug, error, trace, warn, LevelFilter};
+use progress::Progress;
 use simple_logger::SimpleLogger;
 use summary::{Latencies, Summary};
 use tests::{run_echo_test, run_speed_test, Transfers};
@@ -45,7 +47,8 @@ async fn main() -> ExitCode {
     let mut opts = Options::parse();
 
     // Initialize logging, on stderr so that stdout only carries the results
-    SimpleLogger::new()
+    let progress = Progress::default();
+    let logger = SimpleLogger::new()
         .with_level(LevelFilter::Off)
         .with_module_level(
             "sshping",
@@ -58,8 +61,9 @@ async fn main() -> ExitCode {
             },
         )
         .without_timestamps()
-        .with_colors(env::var_os("NO_COLOR").is_none_or(|value| value.is_empty()))
-        .init()
+        .with_colors(env::var_os("NO_COLOR").is_none_or(|value| value.is_empty()));
+    log::set_max_level(logger.max_level());
+    log::set_boxed_logger(progress.wrap(logger))
         .unwrap_or_else(|e| eprintln!("Failed to initialize logger: {e}"));
 
     // Get the formatter for output
@@ -89,7 +93,7 @@ async fn main() -> ExitCode {
     debug!("Host: {}", opts.target.host);
     debug!("Port: {}", opts.target.port);
 
-    let mut prompter = Prompter::default();
+    let mut prompter = Prompter::new(progress.step("connect"));
     let connection = match connect_plan(
         &plan,
         opts.ssh_timeout,
@@ -100,11 +104,16 @@ async fn main() -> ExitCode {
     {
         Ok(connection) => connection,
         Err(e) => {
+            prompter.status.finish_and_clear();
             error!("Failed to connect/authenticate: {e}");
             return ExitCode::FAILURE;
         }
     };
     let session = connection.session;
+    progress::finish(
+        &prompter.status,
+        Some(units::Style::Fitting.time(connection.time.total)),
+    );
 
     // Running tests, whose results so far still count if one fails or is
     // stopped
@@ -119,6 +128,7 @@ async fn main() -> ExitCode {
                 opts.char_count,
                 opts.echo_timeout,
                 opts.ssh_timeout,
+                &progress,
                 &mut latencies,
             ))
             .await
@@ -137,6 +147,7 @@ async fn main() -> ExitCode {
                 opts.chunk_size,
                 &opts.remote_file,
                 opts.ssh_timeout,
+                &progress,
                 &mut transfers,
             ))
             .await
@@ -145,8 +156,10 @@ async fn main() -> ExitCode {
         exit_code = ExitCode::FAILURE;
     }
     if interrupt.happened() {
+        progress.interrupted();
         exit_code = ExitCode::from(interrupt::EXIT_STATUS);
     }
+    progress.clear();
     if (1..20).contains(&latencies.len()) {
         warn!("Insufficient data points for accurate latency measurement");
     }

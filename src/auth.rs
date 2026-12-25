@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use indicatif::ProgressBar;
 use log::{debug, info, warn};
 use russh::{
     client::{self, AuthResult},
@@ -128,13 +129,19 @@ async fn answer<E: fmt::Display>(
 }
 
 /// Asks for passphrases and passwords.
-#[derive(Debug, Default)]
 pub struct Prompter {
+    /// Shows what is going on, but not while the user types.
+    pub status: ProgressBar,
     /// How long the answers took, which says nothing about the connection.
     pub waited: Duration,
 }
 
 impl Prompter {
+    pub const fn new(status: ProgressBar) -> Self {
+        let waited = Duration::ZERO;
+        Self { status, waited }
+    }
+
     /// Asks a question without showing the answer. There is no answer if nobody
     /// is at a terminal, or if it was left empty.
     fn ask(&mut self, question: &str) -> Option<String> {
@@ -142,8 +149,10 @@ impl Prompter {
             return None;
         }
         let start = Instant::now();
-        eprint!("{question}");
-        let answer = rpassword::read_password();
+        let answer = self.status.suspend(|| {
+            eprint!("{question}");
+            rpassword::read_password()
+        });
         self.waited += start.elapsed();
         answer.ok().filter(|answer| !answer.is_empty())
     }

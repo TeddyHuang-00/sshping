@@ -325,12 +325,19 @@ async fn connect_hop(
 ) -> Result<Connection> {
     let limit = Duration::from_secs_f64(timeout);
     let route = transport.name();
+    let status = |step: &str| {
+        prompter
+            .status
+            .set_message(format!("{step} {}", endpoint.host))
+    };
+    status("connecting to");
     let start = Instant::now();
     let stream = tokio::time::timeout(limit, transport.reach(endpoint))
         .await
         .map_err(|_| ClientError::Timeout(endpoint.host.clone()))??;
     let reached = start.elapsed();
 
+    status("exchanging keys with");
     let left = limit.saturating_sub(reached);
     let handshake = client::connect_stream(client_config(timeout), stream, SshHandler);
     let session = tokio::time::timeout(left, handshake)
@@ -339,6 +346,7 @@ async fn connect_hop(
         .map_err(|e| endpoint.unreachable(&e))?;
     let exchanged = start.elapsed();
 
+    status("logging in to");
     let waited = prompter.waited;
     let session = endpoint
         .authenticate(session, password, timeout, prompter)

@@ -4,12 +4,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use indicatif::{ProgressBar, ProgressState, ProgressStyle};
 use log::{debug, info, trace};
 use russh::{client, Channel, ChannelMsg};
 use russh_sftp::client::{error as sftp, RawSftpSession};
 
-use crate::transfer::{self, Transfer};
+use crate::{
+    progress::{EchoProgress, Progress, TransferProgress},
+    transfer::{self, Transfer},
+};
 
 #[derive(Debug)]
 pub enum TestError {
@@ -87,22 +89,6 @@ impl From<String> for TestError {
     fn from(value: String) -> Self {
         Self::Ssh(value)
     }
-}
-
-/// `count` is the template for how much is done, in the unit of the test.
-fn get_progress_bar_style(test_name: &str, count: &str) -> ProgressStyle {
-    ProgressStyle::default_bar()
-        .template(
-            &format!(
-                "{name} {{spinner:.green}} [{{elapsed_precise}}] [{{wide_bar:.cyan/blue}}] {count} ({{eta}})",
-                name = test_name
-            )
-        )
-        .unwrap()
-        .with_key("eta", |state: &ProgressState, w: &mut dyn std::fmt::Write|
-            write!(w, "{:.1}s", state.eta().as_secs_f64()).unwrap()
-        )
-        .progress_chars("#>-")
 }
 
 /// The characters to echo, one at a time.
@@ -220,6 +206,7 @@ pub async fn run_echo_test<H: client::Handler>(
     char_count: usize,
     time_limit: Option<f64>,
     timeout: f64,
+    progress: &Progress,
     latencies: &mut Vec<Duration>,
 ) -> Result<(), TestError> {
     info!("Running echo latency test");
@@ -227,28 +214,30 @@ pub async fn run_echo_test<H: client::Handler>(
     debug!("Number of characters to echo: {char_count:?}");
     debug!("Time limit for echo: {time_limit:?} seconds");
 
+    let time_limit = time_limit.map(Duration::from_secs_f64);
+    let mut progress = EchoProgress::new(progress, char_count, time_limit);
+
     trace!("Starting the echo command");
     let mut echo = EchoChannel::open(session, echo_cmd, Duration::from_secs_f64(timeout)).await?;
     echo.round_trip(WARM_UP).await?;
 
     trace!("Testing echo latency");
-    let progress_bar = ProgressBar::new(char_count as u64);
-    progress_bar.set_style(get_progress_bar_style("Echo test", "{pos}/{len}"));
     let measurement = async {
         for char in ECHO_CHARS.chunks(1).cycle().take(char_count) {
             latencies.push(echo.round_trip(char).await?);
-            progress_bar.inc(1);
+            progress.update(latencies);
         }
         Ok::<_, TestError>(())
     };
     if let Some(limit) = time_limit {
         // Running out of time is not an error: the echoes so far count.
-        tokio::time::timeout(Duration::from_secs_f64(limit), measurement)
+        tokio::time::timeout(limit, measurement)
             .await
             .unwrap_or(Ok(()))?;
     } else {
         measurement.await?;
     }
+    progress.finish(latencies);
     if latencies.is_empty() {
         return Err(TestError::EmptyEchoResult);
     }
@@ -289,9 +278,6 @@ async fn open_sftp<H: client::Handler>(
     }
 }
 
-/// In decimal units, like the results.
-const TRANSFER_COUNT: &str = "{decimal_bytes}/{decimal_total_bytes}";
-
 /// What the speed test has moved so far.
 #[derive(Default)]
 pub struct Transfers {
@@ -307,6 +293,7 @@ pub async fn run_speed_test<H: client::Handler>(
     chunk_size: u64,
     remote_file: &Path,
     timeout: f64,
+    progress: &Progress,
     transfers: &mut Transfers,
 ) -> Result<(), TestError> {
     info!("Running speed test");
@@ -317,25 +304,25 @@ pub async fn run_speed_test<H: client::Handler>(
     let sftp = open_sftp(session, timeout).await?;
 
     info!("Running upload speed test");
-    let progress_bar = ProgressBar::new(size);
-    progress_bar.set_style(get_progress_bar_style("Upload test", TRANSFER_COUNT));
+    let line = TransferProgress::new(progress, "upload", size);
     transfer::upload(&sftp, remote_path, size, chunk_size, |so_far| {
         transfers.upload = Some(so_far);
-        progress_bar.set_position(so_far.bytes);
+        line.update(so_far);
     })
     .await
     .map_err(|e| TestError::transfer("upload to", remote_path, &e))?;
-    progress_bar.finish_and_clear();
+    line.finish();
 
     info!("Running download speed test");
-    let progress_bar = ProgressBar::new(size);
-    progress_bar.set_style(get_progress_bar_style("Download test", TRANSFER_COUNT));
+    let line = TransferProgress::new(progress, "download", size);
     transfer::download(&sftp, remote_path, size, chunk_size, |so_far| {
         transfers.download = Some(so_far);
-        progress_bar.set_position(so_far.bytes);
+        line.update(so_far);
     })
     .await
-    .map_err(|e| TestError::transfer("download", remote_path, &e))
+    .map_err(|e| TestError::transfer("download", remote_path, &e))?;
+    line.finish();
+    Ok(())
 }
 
 #[cfg(test)]
