@@ -172,16 +172,18 @@ pub struct Options {
     )]
     pub run_tests: Test,
 
-    /// Number of characters to echo
+    /// Number of characters to echo [default: 1000, or as many as fit in 15
+    /// seconds]
+    ///
+    /// The default has no time limit with --legacy
     #[arg(
         short,
         long,
         value_name = "COUNT",
-        default_value_t = 1000,
         value_parser = parse_count,
         value_hint = ValueHint::Other
     )]
-    pub char_count: usize,
+    pub char_count: Option<usize>,
 
     /// Use CMD for echo command
     ///
@@ -318,6 +320,19 @@ pub struct Options {
     pub verbose: u8,
 }
 
+impl Options {
+    pub fn echo_count(&self) -> usize {
+        self.char_count.unwrap_or(1000)
+    }
+
+    /// How long the echo test may take, in seconds. Whoever asks for a number
+    /// of echoes gets them all, unless they set a limit as well.
+    pub fn echo_limit(&self) -> Option<f64> {
+        let default = self.char_count.is_none() && !self.legacy;
+        self.echo_timeout.or_else(|| default.then_some(15.0))
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, ValueEnum)]
 pub enum Test {
     /// Run echo test
@@ -429,9 +444,11 @@ const fn get_styles() -> Styles {
 
 #[cfg(test)]
 mod tests {
+    use clap::Parser;
+
     use super::{
         parse_config_path, parse_count, parse_delimiter, parse_file_size, parse_local_path,
-        parse_seconds, parse_target,
+        parse_seconds, parse_target, Options,
     };
 
     #[test]
@@ -457,6 +474,20 @@ mod tests {
     fn parse_file_size_rejects_zero() {
         assert!(parse_file_size("0").is_err());
         assert_eq!(parse_file_size("1.5KB"), Ok(1500));
+    }
+
+    #[test]
+    fn only_the_default_echo_test_has_a_limit() {
+        let limit = |args: &str| {
+            let args = ["sshping", "host"]
+                .into_iter()
+                .chain(args.split_whitespace());
+            Options::parse_from(args).echo_limit()
+        };
+        assert_eq!(limit(""), Some(15.0));
+        assert_eq!(limit("-c 1000"), None);
+        assert_eq!(limit("-c 1000 -t 3"), Some(3.0));
+        assert_eq!(limit("--legacy"), None);
     }
 
     #[test]

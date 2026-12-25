@@ -89,7 +89,7 @@ Options:
   -A, --agent [<AGENT>]          Use SSH agent for authentication [default: true] [possible values: true, false]
   -T, --ssh-timeout <SECONDS>    Time limit for ssh connection in seconds [default: 10]
   -r, --run-tests <TEST>         Run TEST [default: both] [possible values: echo, speed, both]
-  -c, --char-count <COUNT>       Number of characters to echo [default: 1000]
+  -c, --char-count <COUNT>       Number of characters to echo [default: 1000, or as many as fit in 15 seconds]
   -e, --echo-cmd <CMD>           Use CMD for echo command [default: cat]
   -t, --echo-timeout <SECONDS>   Time limit for echo test in seconds
   -s, --size <SIZE>              File SIZE for speed test [default: 8.0MB]
